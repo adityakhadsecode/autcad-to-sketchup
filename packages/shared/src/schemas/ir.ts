@@ -177,6 +177,8 @@ export const textSchema = z.object({
   rotation: z.number(),
   halign: z.enum(["left", "center", "right"]),
   valign: z.enum(["baseline", "bottom", "middle", "top"]),
+  /** Longer lines are broken at this width. Null: only at the line breaks in the text. */
+  wrap_width: z.number().positive().nullable(),
 });
 
 export const hatchSchema = z.object({

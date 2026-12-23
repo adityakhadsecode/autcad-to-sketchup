@@ -35,15 +35,14 @@ _VOCABULARY: dict[LayerCategory, str] = {
     "grid": "grid grids gridline gridlines axis axes centerline centreline cntr ejes achse achsen "
     "assi eixo eixos",
     "dimension": "dimension dimensions dim dims dimn dimensioning cota cotas cotation cote cotes "
-    "quote quota bemassung masse",
+    "quote quota bemassung masse defpoints",
     "text": "text texts txt anno annotation annotations note notes label labels iden tag tags "
     "texto textos texte beschriftung testo testi legend leader symbol symbols",
     "hatch": "hatch hatches hatching patt pattern poche fill sombreado hachure hachures "
     "schraffur tratteggio campitura",
     "site": "site landscape garden road roads parking tree trees topo contour contours property "
     "boundary vegetation",
-    "sheet": "sheet border titleblock title frame ttlb viewport viewports vport vports defpoints "
-    "xref nplt",
+    "sheet": "sheet border titleblock title frame ttlb viewport viewports vport vports xref nplt",
 }
 
 # These describe how something is drawn, so they win: A-WALL-PATT holds hatches, not walls.

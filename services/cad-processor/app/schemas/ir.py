@@ -144,6 +144,7 @@ class Text(EntityBase):
     rotation: float
     halign: Literal["left", "center", "right"]
     valign: Literal["baseline", "bottom", "middle", "top"]
+    wrap_width: float | None = Field(gt=0)
 
 
 class Hatch(EntityBase):

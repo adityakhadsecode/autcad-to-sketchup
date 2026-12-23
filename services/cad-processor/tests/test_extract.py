@@ -263,3 +263,49 @@ def test_block_that_contains_itself(new_doc, parse):
         assert error.code == "too_complex"  # ... otherwise the depth limit does
     else:
         assert len(drawing.entities) < 10
+
+
+def test_mtext_keeps_the_width_at_which_it_wraps(new_doc, parse):
+    doc = new_doc()
+    msp = doc.modelspace()
+    msp.add_mtext("All sizes to be checked on site.", dxfattribs={"char_height": 100, "width": 900})
+    msp.add_mtext("No limit", dxfattribs={"char_height": 100})
+    limited, unlimited = by_type(parse(doc), "text")
+    assert limited.wrap_width == 900
+    assert unlimited.wrap_width is None
+
+
+@pytest.mark.parametrize(
+    ("block", "expected"),
+    [
+        # Position of the text's lower left corner is (40, 40) in the block.
+        ({}, ((1040, 1040), 0, "left", "baseline")),
+        # Mirrored left to right: the box now extends to the left of the position.
+        ({"xscale": -1}, ((960, 1040), 0, "right", "baseline")),
+        # Mirrored top to bottom: the box now lies below the position.
+        ({"yscale": -1}, ((1040, 960), 0, "left", "top")),
+        # A plain rotation by 180 degrees is not mirrored, and stays upside down as drawn.
+        ({"xscale": -1, "yscale": -1}, ((960, 960), 180, "left", "baseline")),
+        ({"rotation": 90, "xscale": -1}, ((960, 960), 90, "right", "baseline")),
+    ],
+)
+def test_text_in_mirrored_blocks_is_readable_and_in_the_same_place(new_doc, parse, block, expected):
+    doc = new_doc()
+    tag = doc.blocks.new("TAG")
+    tag.add_text("D1", height=80).set_placement((40, 40))
+    doc.modelspace().add_blockref("TAG", (1000, 1000), dxfattribs=block)
+    (text,) = by_type(parse(doc), "text")
+    position, rotation, halign, valign = expected
+    assert text.position == pytest.approx(position)
+    assert abs(text.rotation) == pytest.approx(rotation)
+    assert (text.halign, text.valign) == (halign, valign)
+
+
+def test_mtext_columns_are_read_completely(new_doc, parse):
+    doc = new_doc()
+    doc.modelspace().add_mtext_static_columns(
+        ["first column", "second column"], width=500, gutter_width=50, height=900
+    )
+    (text,) = by_type(parse(doc), "text")
+    assert text.text == "first column second column"
+    assert text.wrap_width == 500

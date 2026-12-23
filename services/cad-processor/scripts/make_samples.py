@@ -206,6 +206,8 @@ def add_dimensions(msp: Modelspace) -> None:
         "dimexo": 150,
         "dimgap": 60,
         "dimdec": 0,
+        # The default style of ezdxf writes centimetres into drawings made in metres.
+        "dimlfac": 1,
     }
     layer = {"layer": "A-ANNO-DIMS"}
     for start, end, y in ((0, WIDTH, -1300), (0, 6500, -700), (6500 + INNER, WIDTH, -700)):

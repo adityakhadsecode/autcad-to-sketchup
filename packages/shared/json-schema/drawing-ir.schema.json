@@ -903,6 +903,17 @@
                   "middle",
                   "top"
                 ]
+              },
+              "wrap_width": {
+                "anyOf": [
+                  {
+                    "type": "number",
+                    "exclusiveMinimum": 0
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
               }
             },
             "required": [
@@ -918,7 +929,8 @@
               "height",
               "rotation",
               "halign",
-              "valign"
+              "valign",
+              "wrap_width"
             ],
             "additionalProperties": false
           },

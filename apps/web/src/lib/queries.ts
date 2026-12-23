@@ -1,0 +1,78 @@
+"use client";
+
+import type { Job, Project, Unit } from "@planform/shared";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { api } from "./api";
+
+export const queryKeys = {
+  config: ["config"] as const,
+  projects: ["projects"] as const,
+  project: (id: string) => ["project", id] as const,
+};
+
+const POLL_MS = 1000;
+
+export const isActive = (job: Pick<Job, "status"> | null) =>
+  job?.status === "queued" || job?.status === "processing";
+
+export const useConfig = () =>
+  useQuery({ queryKey: queryKeys.config, queryFn: api.config, staleTime: Infinity });
+
+export const useProjects = () =>
+  useQuery({
+    queryKey: queryKeys.projects,
+    queryFn: api.listProjects,
+    refetchInterval: ({ state }) =>
+      state.data?.some(({ job_status }) => job_status === "queued" || job_status === "processing")
+        ? POLL_MS * 2
+        : false,
+  });
+
+/** Polls while the drawing is being processed. */
+export const useProject = (id: string) =>
+  useQuery({
+    queryKey: queryKeys.project(id),
+    queryFn: () => api.getProject(id),
+    refetchInterval: ({ state }) => (isActive(state.data?.job ?? null) ? POLL_MS : false),
+  });
+
+/** The parsed drawing. The job ID is part of the key because parsing again replaces the document. */
+export const useDrawingIr = (project: Project) =>
+  useQuery({
+    queryKey: ["ir", project.id, project.job?.id],
+    queryFn: ({ signal }) => api.getDrawing(project.id, signal),
+    enabled: project.job?.status === "succeeded",
+    staleTime: Infinity,
+    // Documents can be tens of megabytes: do not keep them after leaving, and never deep-compare them.
+    gcTime: 0,
+    structuralSharing: false,
+  });
+
+/** A change to one project whose response is the updated project. */
+function useProjectMutation<T>(id: string, mutationFn: (value: T) => Promise<Project>) {
+  const client = useQueryClient();
+  return useMutation({
+    mutationFn,
+    onSuccess: (project) => {
+      client.setQueryData(queryKeys.project(id), project);
+      void client.invalidateQueries({ queryKey: queryKeys.projects });
+    },
+  });
+}
+
+export const useConfirmUnit = (id: string) =>
+  useProjectMutation(id, (unit: Unit) => api.confirmUnit(id, unit));
+
+export const useRenameProject = (id: string) =>
+  useProjectMutation(id, (name: string) => api.renameProject(id, name));
+
+export const useParseAgain = (id: string) =>
+  useProjectMutation<void>(id, () => api.parseAgain(id));
+
+export function useDeleteProject() {
+  const client = useQueryClient();
+  return useMutation({
+    mutationFn: api.deleteProject,
+    onSettled: () => client.invalidateQueries({ queryKey: queryKeys.projects }),
+  });
+}

@@ -24,7 +24,7 @@ from app.detection.layer_names import classify_layer_name
         ("A-ANNO-DIMS", "dimension"),
         ("A-WALL-PATT", "hatch"),
         ("A-DOOR-IDEN", "text"),
-        ("Defpoints", "sheet"),
+        ("Defpoints", "dimension"),
         ("DOORS-WINDOWS", None),
         ("0", None),
         ("Layer1", None),

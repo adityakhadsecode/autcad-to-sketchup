@@ -71,6 +71,23 @@ _DIMENSION_KIND = {
 }
 
 
+def _readable(entity: DXFGraphic, angle: float, halign: str, valign: str) -> tuple[float, str, str]:
+    """Rotation and alignment of a text, without mirroring.
+
+    Text in a mirrored block is stored back to front. The IR has no mirrored text, so such a text
+    gets the rotation and alignment that put readable text into the same box.
+    """
+    if entity.dxf.get("extrusion", Vec3(0, 0, 1)).z >= 0:
+        return angle, halign, valign
+    radians = math.radians(angle)
+    cos, sin = round(math.cos(radians), 6), round(math.sin(radians), 6)
+    if cos > 0 or (cos == 0 and sin > 0):
+        # Already reads from the left or from below: turn the letters over along the baseline.
+        return angle, halign, {"middle": "middle", "top": "bottom"}.get(valign, "top")
+    flipped = {"left": "right", "right": "left"}.get(halign, halign)
+    return angle - 180 if angle > 0 else angle + 180, flipped, valign
+
+
 class InvalidGeometry(Exception):
     """The entity has no usable shape, for example a line of zero length."""
 
@@ -436,32 +453,47 @@ class Extractor:
         alignment, position, _ = entity.get_placement()
         ocs = entity.ocs()
         direction = ocs.to_wcs(Vec3.from_deg_angle(entity.dxf.get("rotation", 0.0)))
+        rotation, halign, valign = _readable(
+            entity,
+            direction.angle_deg,
+            _HALIGN.get(alignment, "left"),
+            _VALIGN.get(alignment, "baseline"),
+        )
         return ir.Text(
             **base,
             text=content,
             position=self._xy(ocs.to_wcs(position)),
             height=height,
-            rotation=direction.angle_deg,
-            halign=_HALIGN.get(alignment, "left"),
-            valign=_VALIGN.get(alignment, "baseline"),
+            rotation=rotation,
+            halign=halign,
+            valign=valign,
+            wrap_width=None,
         )
 
     def _mtext(self, entity: DXFGraphic, base: dict) -> ir.Text:
-        content = entity.plain_text().strip()
+        content = entity.all_columns_plain_text().strip()
         height = entity.dxf.get("char_height", 0.0)
         if not content:
             raise EmptyText
         if not math.isfinite(height) or height <= 0:
             raise InvalidGeometry
         attachment = entity.dxf.get("attachment_point", 1) - 1
+        rotation, halign, valign = _readable(
+            entity,
+            entity.get_rotation(),
+            ("left", "center", "right")[attachment % 3],
+            ("top", "middle", "bottom")[min(attachment // 3, 2)],
+        )
+        width = entity.columns.width if entity.has_columns else entity.dxf.get("width", 0.0)
         return ir.Text(
             **base,
             text=content,
             position=self._xy(entity.dxf.insert),
             height=height,
-            rotation=entity.get_rotation(),
-            halign=("left", "center", "right")[attachment % 3],
-            valign=("top", "middle", "bottom")[min(attachment // 3, 2)],
+            rotation=rotation,
+            halign=halign,
+            valign=valign,
+            wrap_width=width if width and math.isfinite(width) and width > 0 else None,
         )
 
     # --- Compound entities ---

@@ -198,7 +198,7 @@ def _file_issues(
             "info",
             len(hidden),
             f"{plural(len(hidden), 'layer')} switched off or frozen in the file "
-            f"({sum(layer.entity_count for layer in hidden):,} objects). "
+            f"({plural(sum(layer.entity_count for layer in hidden), 'object')}). "
             "You can turn them on in the layer list.",
         )
     return issues
