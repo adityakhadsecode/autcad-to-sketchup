@@ -68,6 +68,10 @@ Uploaded CAD is hostile input: nested blocks can expand exponentially, and malfo
 memory. Each parse runs in its own OS process with a wall-clock timeout, an address-space limit and an
 entity limit, and with no secrets in its environment. A bad file kills only its own process.
 
+This contains crashes and resource exhaustion. It is not a sandbox against code execution inside the
+parser: the child shares the container's file system and network. In production, also block outbound
+network access for the container.
+
 ### D5. Parsing never moves a coordinate
 Duplicates, gaps, overlaps and open outlines are *reported*, with entity IDs and locations, and
 duplicates are *flagged*. Nothing is snapped or merged at this stage. Closing a 3 mm gap is an
@@ -95,6 +99,10 @@ are required before a public launch.**
 The browser only calls `/api/*` on the web origin. Next.js rewrites it to the Worker in development;
 in production, route `/api/*` on the site's domain to the Worker. There is no CORS surface, and the
 session cookie stays `SameSite=Lax`.
+
+Routing directly also keeps uploads out of the web server. Next.js holds the whole body of a rewritten
+request in memory and cuts it off at 10 MB unless `proxyClientMaxBodySize` is raised, which
+`next.config.ts` does.
 
 ### D10. The 2D preview uses Canvas 2D, not Three.js
 Plans are flat linework with text. Canvas 2D gives exact line widths and text, and double-precision
@@ -129,5 +137,5 @@ transition is written to `job_events`.
 | Piece | Target | Status |
 |---|---|---|
 | Worker, D1, R2, Queues | Cloudflare (`apps/worker/wrangler.jsonc`) | Configured, runs locally, not deployed |
-| Processor | Any container host. Cloudflare Containers fits best: same account, scales to zero. Needs `standard-1` (4 GiB) or larger | `Dockerfile` provided, not deployed |
+| Processor | Any container host. Cloudflare Containers fits best: same account, scales to zero. Needs `standard-1` (4 GiB) or larger | `Dockerfile` built and run locally, not deployed |
 | Web | Undecided: OpenNext on Workers, or Vercel. Either works with D9 | Not deployed |

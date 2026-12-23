@@ -160,7 +160,9 @@ test("uploads a large drawing completely", async ({ page }) => {
   // Comments (group code 999) make the file large without making it slow to read.
   const comment = `999\n${"x".repeat(200)}\n`;
   const plan = await readFile(sample("apartment"), "utf8");
-  const content = Buffer.from(comment.repeat(Math.ceil(12_000_000 / comment.length)) + plan);
+  const end = plan.lastIndexOf("  0", plan.lastIndexOf("EOF"));
+  const filler = comment.repeat(Math.ceil(12_000_000 / comment.length));
+  const content = Buffer.from(plan.slice(0, end) + filler + plan.slice(end));
   await create(page, "apartment");
   const id = page.url().split("/").at(-1);
   const response = await page.request.put(`/api/projects/${id}/drawing`, {
@@ -170,6 +172,11 @@ test("uploads a large drawing completely", async ({ page }) => {
   });
   expect(response.status()).toBe(202);
   expect((await response.json()).drawing.size_bytes).toBe(content.length);
+  await expect
+    .poll(async () => (await (await page.request.get(`/api/projects/${id}`)).json()).job.status, {
+      timeout: 30_000,
+    })
+    .toBe("succeeded");
 });
 
 test("renames and deletes a project", async ({ page }) => {

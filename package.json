@@ -4,7 +4,7 @@
   "packageManager": "pnpm@10.28.0",
   "engines": { "node": ">=22.19.0" },
   "scripts": {
-    "setup": "pnpm install && pnpm cad:install && pnpm --filter @planform/worker setup:local",
+    "bootstrap": "pnpm install && pnpm cad:install && pnpm --filter @planform/worker setup:local",
     "dev": "concurrently -k -n cad,api,web -c yellow,blue,magenta \"pnpm cad:dev\" \"pnpm --filter @planform/worker dev\" \"pnpm --filter @planform/web dev\"",
     "build": "pnpm -r build",
     "typecheck": "pnpm -r typecheck",
