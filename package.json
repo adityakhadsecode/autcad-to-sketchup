@@ -1,0 +1,23 @@
+{
+  "name": "planform",
+  "private": true,
+  "packageManager": "pnpm@10.28.0",
+  "engines": { "node": ">=22.19.0" },
+  "scripts": {
+    "setup": "pnpm install && pnpm cad:install && pnpm --filter @planform/worker setup:local",
+    "dev": "concurrently -k -n cad,api,web -c yellow,blue,magenta \"pnpm cad:dev\" \"pnpm --filter @planform/worker dev\" \"pnpm --filter @planform/web dev\"",
+    "build": "pnpm -r build",
+    "typecheck": "pnpm -r typecheck",
+    "lint": "pnpm -r lint && cd services/cad-processor && uv run ruff check . && uv run ruff format --check .",
+    "test": "pnpm -r test && pnpm cad:test",
+    "test:e2e": "pnpm --filter @planform/web test:e2e",
+    "schemas:generate": "pnpm --filter @planform/shared generate",
+    "cad:install": "cd services/cad-processor && uv sync",
+    "cad:dev": "cd services/cad-processor && CAD_PROCESSOR_SECRET=${CAD_PROCESSOR_SECRET:-local-development-secret-not-for-production} uv run uvicorn app.main:app --port 8000 --reload --reload-dir app",
+    "cad:test": "cd services/cad-processor && uv run pytest"
+  },
+  "devDependencies": {
+    "concurrently": "^10.0.0",
+    "typescript": "^5.9.3"
+  }
+}
