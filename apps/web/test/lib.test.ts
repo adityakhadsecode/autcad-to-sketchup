@@ -37,7 +37,7 @@ describe("readableColor", () => {
 });
 
 describe("checkFile", () => {
-  const config = { max_upload_bytes: 100, accepted_extensions: [".dxf"] };
+  const config = { max_upload_bytes: 100, accepted_extensions: [".dxf"], ai_host: null };
   const file = (name: string, content: string) => new File([content], name);
   const dxf = "0\nSECTION\n2\nHEADER\n";
 

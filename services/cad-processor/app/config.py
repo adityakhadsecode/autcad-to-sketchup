@@ -20,6 +20,8 @@ class Settings(BaseSettings):
     resolve_timeout_seconds: float = 20.0
     memory_limit_mb: int = 2048
     max_concurrent_jobs: int = 2
+    #: Checks of an edited model are short and someone waits for them, so they have their own slots.
+    max_concurrent_checks: int = 4
 
 
 @lru_cache

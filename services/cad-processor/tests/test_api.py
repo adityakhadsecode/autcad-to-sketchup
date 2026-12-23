@@ -202,6 +202,13 @@ def test_each_job_has_its_own_limits(client, apartment_ir):
     assert large.json()["error"]["code"] == "file_too_large"
 
 
+def test_a_check_does_not_wait_for_long_jobs(client):
+    configure()
+    app.state.slots._value = 0
+    # Refused for its contents, not for lack of a slot.
+    assert post(client, b"{}", path="/v1/resolve").json()["error"]["code"] == "bad_request"
+
+
 def test_service_needs_a_real_secret(monkeypatch):
     monkeypatch.delenv("CAD_PROCESSOR_SECRET", raising=False)
     with pytest.raises(ValueError, match="secret"):

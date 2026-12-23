@@ -26,6 +26,7 @@ logger = logging.getLogger("cad_processor")
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     app.state.slots = asyncio.Semaphore(get_settings().max_concurrent_jobs)
+    app.state.check_slots = asyncio.Semaphore(get_settings().max_concurrent_checks)
     yield
 
 
@@ -56,7 +57,8 @@ Config = Annotated[Settings, Depends(get_settings)]
 
 @app.post("/v1/parse")
 async def parse(request: Request, settings: Config) -> FileResponse:
-    async with _workspace(request, settings) as (workdir, signed):
+    slots = request.app.state.slots
+    async with _workspace(request, settings, slots) as (workdir, signed):
         source, target = workdir / "source.dxf", workdir / "ir.json"
         await _receive(request, signed, source, settings.max_upload_bytes)
         summary = await run_parse(source, target, settings)
@@ -69,7 +71,8 @@ async def parse(request: Request, settings: Config) -> FileResponse:
 @app.post("/v1/detect")
 async def detect(request: Request, settings: Config) -> FileResponse:
     """The body holds the options and then the drawing, so that the drawing can be streamed."""
-    async with _workspace(request, settings) as (workdir, signed):
+    slots = request.app.state.slots
+    async with _workspace(request, settings, slots) as (workdir, signed):
         source, target = workdir / "ir.json", workdir / "detection.json"
         options = workdir / "options.json"
         if not 0 < signed.options_length <= settings.max_options_bytes:
@@ -81,7 +84,8 @@ async def detect(request: Request, settings: Config) -> FileResponse:
 
 @app.post("/v1/resolve")
 async def resolve(request: Request, settings: Config) -> FileResponse:
-    async with _workspace(request, settings) as (workdir, signed):
+    slots = request.app.state.check_slots
+    async with _workspace(request, settings, slots) as (workdir, signed):
         source, target = workdir / "model.json", workdir / "resolution.json"
         await _receive(request, signed, source, settings.max_model_bytes)
         await run_resolve(source, target, settings)
@@ -90,14 +94,13 @@ async def resolve(request: Request, settings: Config) -> FileResponse:
 
 @asynccontextmanager
 async def _workspace(
-    request: Request, settings: Settings
+    request: Request, settings: Settings, slots: asyncio.Semaphore
 ) -> AsyncIterator[tuple[Path, SignedBody]]:
     """Checks the signature, waits for no one, and offers a folder that is gone after a failure."""
     # Checked before the body is read, so unauthenticated callers cannot make us do work.
     signed = verify(
         settings.secret.get_secret_value(), request.headers, request.method, request.url.path
     )
-    slots: asyncio.Semaphore = request.app.state.slots
     if slots.locked():
         raise ProcessingError("processor_busy", "All processing slots are in use.")
     async with slots:

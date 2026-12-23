@@ -126,6 +126,25 @@ export const buildingModelSchema = z.object({
   columns: z.array(columnSchema).max(MODEL_LIMITS.columns),
   stairs: z.array(stairSchema).max(MODEL_LIMITS.stairs),
   rooms: z.array(roomSchema).max(MODEL_LIMITS.rooms),
+}).superRefine((model, context) => {
+  const fail = (path: (string | number)[], message: string) =>
+    context.addIssue({ code: "custom", path, message });
+  const seen = new Set<string>();
+  for (const kind of ["walls", "openings", "columns", "stairs", "rooms"] as const) {
+    for (const [index, { id }] of model[kind].entries()) {
+      if (seen.has(id)) fail([kind, index, "id"], "Two elements have the same ID.");
+      seen.add(id);
+    }
+  }
+  const walls = new Set(model.walls.map((wall) => wall.id));
+  for (const [index, opening] of model.openings.entries()) {
+    if (!walls.has(opening.wall_id)) {
+      fail(["openings", index, "wall_id"], "An opening belongs to a wall that does not exist.");
+    }
+  }
+  for (const [index, { start, end }] of model.walls.entries()) {
+    if (start[0] === end[0] && start[1] === end[1]) fail(["walls", index], "A wall has no length.");
+  }
 });
 export type BuildingModel = z.infer<typeof buildingModelSchema>;
 

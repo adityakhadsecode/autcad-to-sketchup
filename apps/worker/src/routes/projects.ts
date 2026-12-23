@@ -1,17 +1,33 @@
-import { confirmUnitSchema, createProjectSchema, updateProjectSchema } from "@planform/shared";
+import {
+  confirmUnitSchema,
+  createProjectSchema,
+  saveModelSchema,
+  startDetectionSchema,
+  updateProjectSchema,
+} from "@planform/shared";
 import { type Context, Hono } from "hono";
 import type { z } from "zod";
 import type { AppContext } from "../env";
 import { ApiError, notFound } from "../errors";
+import * as jobs from "../services/jobs";
+import { readModel, saveModel } from "../services/models";
 import * as projects from "../services/projects";
 import { storeUpload } from "../services/uploads";
 
 const MAX_JSON_BYTES = 10_000;
+/** A drawing can have thousands of layers with long names. */
+const MAX_ROLES_BYTES = 1_000_000;
+/** Enough for the largest model that `MODEL_LIMITS` allows in practice. */
+const MAX_MODEL_BYTES = 8_000_000;
 
-async function readJson<T>(c: Context<AppContext>, schema: z.ZodType<T>): Promise<T> {
+async function readJson<T>(
+  c: Context<AppContext>,
+  schema: z.ZodType<T>,
+  limit = MAX_JSON_BYTES,
+): Promise<T> {
   // The declared length is checked before reading, so a large body is never buffered.
   const length = Number(c.req.header("Content-Length"));
-  if (!length || length > MAX_JSON_BYTES) {
+  if (!length || length > limit) {
     throw new ApiError("bad_request", "The request body is missing or too large.");
   }
   let value: unknown;
@@ -65,13 +81,13 @@ export const projectRoutes = new Hono<AppContext>()
     const projectId = c.req.param("id");
     await projects.assertOwned(c.env, c.var.userId, projectId);
     const drawingId = crypto.randomUUID();
-    const key = `projects/${projectId}/drawings/${drawingId}/source.dxf`;
+    const key = `${projects.drawingFolder(projectId, drawingId)}/source.dxf`;
     const upload = await storeUpload(c.env, key, {
       body: c.req.raw.body,
       filename: c.req.header("X-Filename"),
       contentLength: c.req.header("Content-Length"),
     });
-    await projects.addDrawing(c.env, projectId, {
+    await jobs.addDrawing(c.env, projectId, {
       id: drawingId,
       filename: upload.filename,
       size_bytes: upload.size,
@@ -83,15 +99,29 @@ export const projectRoutes = new Hono<AppContext>()
 
   .post("/:id/drawing/parse", async (c) => {
     const id = c.req.param("id");
-    await projects.restartParse(c.env, c.var.userId, id);
+    await jobs.restartParse(c.env, c.var.userId, id);
     return c.json(await projects.getProject(c.env, c.var.userId, id), 202);
   })
 
   .put("/:id/drawing/unit", async (c) => {
     const { unit } = await readJson(c, confirmUnitSchema);
     const id = c.req.param("id");
-    await projects.confirmUnit(c.env, c.var.userId, id, unit);
+    await jobs.confirmUnit(c.env, c.var.userId, id, unit);
     return c.json(await projects.getProject(c.env, c.var.userId, id));
+  })
+
+  .post("/:id/detection", async (c) => {
+    const { user_roles } = await readJson(c, startDetectionSchema, MAX_ROLES_BYTES);
+    const id = c.req.param("id");
+    await jobs.restartDetection(c.env, c.var.userId, id, user_roles);
+    return c.json(await projects.getProject(c.env, c.var.userId, id), 202);
+  })
+
+  .get("/:id/model", async (c) => c.json(await readModel(c.env, c.var.userId, c.req.param("id"))))
+
+  .put("/:id/model", async (c) => {
+    const { revision, model } = await readJson(c, saveModelSchema, MAX_MODEL_BYTES);
+    return c.json(await saveModel(c.env, c.var.userId, c.req.param("id"), revision, model));
   })
 
   .get("/:id/drawing/source", async (c) => {

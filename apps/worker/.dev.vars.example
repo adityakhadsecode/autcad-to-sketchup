@@ -1,2 +1,6 @@
 # Shared with the CAD processor. Must match CAD_PROCESSOR_SECRET there.
 CAD_PROCESSOR_SECRET=local-development-secret-not-for-production
+
+# Optional: key of the AI service at AI_BASE_URL (wrangler.jsonc). It is asked about layer and block names
+# that the rules do not know. Without a key, those are left to the user.
+# AI_API_KEY=

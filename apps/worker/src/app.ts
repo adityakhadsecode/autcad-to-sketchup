@@ -2,6 +2,7 @@ import { Hono } from "hono";
 import type { AppContext } from "./env";
 import { ApiError, logError, notFound } from "./errors";
 import { projectRoutes } from "./routes/projects";
+import { aiHost } from "./services/ai";
 import { ensureSession, requireSameOrigin, requireSession } from "./services/sessions";
 import { ACCEPTED_EXTENSIONS, maxUploadBytes } from "./services/uploads";
 
@@ -16,7 +17,11 @@ app.use(requireSameOrigin);
 
 app.get("/health", (c) => c.json({ status: "ok" }));
 app.get("/config", (c) =>
-  c.json({ max_upload_bytes: maxUploadBytes(c.env), accepted_extensions: ACCEPTED_EXTENSIONS }),
+  c.json({
+    max_upload_bytes: maxUploadBytes(c.env),
+    accepted_extensions: ACCEPTED_EXTENSIONS,
+    ai_host: aiHost(c.env),
+  }),
 );
 app.post("/session", async (c) => {
   await ensureSession(c);

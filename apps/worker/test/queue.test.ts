@@ -1,6 +1,6 @@
 import { type Project, signRequest } from "@planform/shared";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
-import { MAX_DELIVERIES } from "../src/queues/parse";
+import { MAX_DELIVERIES } from "../src/queues/jobs";
 import {
   Client,
   DXF,
@@ -8,14 +8,22 @@ import {
   deliver,
   env,
   lastJobId,
-  processorAnswers,
+  parsed,
   processorFails,
   send,
+  sha256,
 } from "./helpers";
 
 const processor = vi.fn<(url: URL, init: RequestInit) => Promise<Response>>();
 let client: Client;
 let project: Project;
+
+/** With an uncertain unit nothing follows the parse, so its job stays the current one. */
+const parsedOnly = () =>
+  parsed(undefined, {
+    ...SUMMARY,
+    units: { ...SUMMARY.units, value: null, source: "unknown", needs_confirmation: true },
+  });
 
 const reload = () => client.json("GET", `/projects/${project.id}`);
 const storedFiles = async () =>
@@ -39,7 +47,7 @@ it("sends the signed file and stores the answer", async () => {
   let received = "";
   processor.mockImplementation(async (_url, init) => {
     received = await new Response(init.body).text();
-    return processorAnswers('{"entities":["é"]}');
+    return parsed('{"entities":["é"]}');
   });
   expect(await deliver(lastJobId())).toMatchObject({ acked: true, retried: undefined });
   expect(received).toBe(DXF);
@@ -47,6 +55,8 @@ it("sends the signed file and stores the answer", async () => {
   const [url, init] = processor.mock.lastCall ?? [];
   const headers = new Headers(init?.headers);
   const { drawing, job } = await reload();
+  // The unit is certain, so detection is already waiting.
+  expect(job).toMatchObject({ type: "detect", status: "queued" });
   expect(url?.href).toBe("http://processor.test/v1/parse");
   expect(headers.get("X-Content-SHA256")).toBe(drawing?.sha256);
   expect(headers.get("X-Signature")).toBe(
@@ -57,7 +67,6 @@ it("sends the signed file and stores the answer", async () => {
       contentSha256: drawing?.sha256 ?? "",
     }),
   );
-  expect(job).toMatchObject({ status: "succeeded", attempts: 1, error: null });
   expect(drawing?.summary).toEqual(SUMMARY);
 
   const ir = await client.request("GET", `/projects/${project.id}/drawing/ir?download`);
@@ -99,25 +108,33 @@ it("retries while the processor is unreachable, then gives up", async () => {
 it("recovers when a retry succeeds", async () => {
   processor.mockResolvedValueOnce(processorFails(503, "processor_busy", true));
   await deliver(lastJobId(), 1);
-  processor.mockResolvedValueOnce(processorAnswers());
+  processor.mockResolvedValueOnce(await parsedOnly());
   await deliver(lastJobId(), 2);
   expect((await reload()).job).toMatchObject({ status: "succeeded", attempts: 2, error: null });
 });
 
 it.each([
   ["no summary", () => new Response("{}", { headers: { "Content-Length": "2" } })],
-  ["an invalid summary", () => processorAnswers("{}", { entity_count: "many" })],
+  ["an invalid summary", () => parsed("{}", { entity_count: "many" })],
+  [
+    "an answer without its hash",
+    async () => {
+      const response = await parsed();
+      response.headers.delete("X-Content-SHA256");
+      return response;
+    },
+  ],
   ["an error page", () => new Response("<h1>Bad gateway</h1>", { status: 502 })],
   ["a refused signature", () => processorFails(401, "unauthenticated", false)],
 ])("treats %s as a temporary fault of the service", async (_, answer) => {
-  processor.mockResolvedValue(answer());
+  processor.mockResolvedValue(await answer());
   expect((await deliver(lastJobId())).retried).toBeDefined();
   await deliver(lastJobId(), MAX_DELIVERIES);
   expect((await reload()).job?.error?.code).toBe("processor_error");
 });
 
 it("ignores a message that is delivered twice", async () => {
-  processor.mockResolvedValue(processorAnswers());
+  processor.mockResolvedValue(await parsedOnly());
   await deliver(lastJobId());
   expect((await deliver(lastJobId())).acked).toBe(true);
   expect(processor).toHaveBeenCalledTimes(1);
@@ -127,14 +144,14 @@ it("ignores a message that is delivered twice", async () => {
 it("stores nothing when the project is deleted while it is being processed", async () => {
   processor.mockImplementation(async () => {
     await client.request("DELETE", `/projects/${project.id}`);
-    return processorAnswers();
+    return parsedOnly();
   });
   expect((await deliver(lastJobId())).acked).toBe(true);
   expect(await storedFiles()).toEqual([]);
 });
 
 it("replaces the old result when a drawing is parsed again", async () => {
-  processor.mockImplementation(async () => processorAnswers());
+  processor.mockImplementation(() => parsedOnly());
   await deliver(lastJobId());
   await client.json("POST", `/projects/${project.id}/drawing/parse`);
   await deliver(lastJobId());

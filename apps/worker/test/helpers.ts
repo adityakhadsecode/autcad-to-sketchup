@@ -1,6 +1,12 @@
 import { type D1Migration, createExecutionContext, createMessageBatch, getQueueResult } from "cloudflare:test";
 import { env as workerEnv } from "cloudflare:workers";
-import type { DrawingSummary, JobMessage, Project } from "@planform/shared";
+import type {
+  BuildingModel,
+  DetectionResult,
+  DrawingSummary,
+  JobMessage,
+  Project,
+} from "@planform/shared";
 import { expect, vi } from "vitest";
 import type { Env } from "../src/env";
 import worker from "../src/index";
@@ -105,13 +111,77 @@ export function encodeSummary(summary: unknown): string {
   return btoa(String.fromCharCode(...bytes)).replaceAll("+", "-").replaceAll("/", "_");
 }
 
-export function processorAnswers(ir = '{"entities":[]}', summary: unknown = SUMMARY): Response {
+export const sha256 = async (text: string): Promise<string> =>
+  Array.from(
+    new Uint8Array(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(text))),
+    (byte) => byte.toString(16).padStart(2, "0"),
+  ).join("");
+
+/** The answer to a parse request. */
+export async function parsed(ir = '{"entities":[]}', summary: unknown = SUMMARY): Promise<Response> {
   return new Response(ir, {
     headers: {
       "Content-Length": String(new TextEncoder().encode(ir).byteLength),
       "X-Drawing-Summary": encodeSummary(summary),
+      "X-Content-SHA256": await sha256(ir),
     },
   });
+}
+
+const source = { method: "rules" as const, confidence: 0.95, entity_ids: ["1"], evidence: ["Lines"] };
+
+/** One wall of five metres for each entry, with a door in the first. */
+export function buildingModel(walls = 1): BuildingModel {
+  return {
+    schema_version: "1.0.0",
+    unit: "mm",
+    heights: { wall: null, door: null, window_sill: null, window_head: null },
+    walls: Array.from({ length: walls }, (_, index) => ({
+      id: `w${index + 1}`,
+      start: [0, index * 1000],
+      end: [5000, index * 1000],
+      thickness: 200,
+      height: null,
+      classification: null,
+      source,
+    })),
+    openings: walls
+      ? [
+          {
+            id: "o1",
+            kind: "door",
+            wall_id: "w1",
+            position: 2500,
+            width: 900,
+            height: null,
+            sill: null,
+            swing: null,
+            source,
+          },
+        ]
+      : [],
+    columns: [],
+    stairs: [],
+    rooms: [],
+  };
+}
+
+export const RESOLUTION = { walls: [], rooms: [], issues: [] };
+
+export function detection(overrides: Partial<DetectionResult> = {}): DetectionResult {
+  return {
+    model: buildingModel(),
+    resolution: RESOLUTION,
+    report: {
+      roles: [],
+      wall_layers: ["WALL"],
+      guessed_wall_layers: false,
+      issues: [],
+      duration_ms: 5,
+    },
+    questions: [],
+    ...overrides,
+  };
 }
 
 export const processorFails = (status: number, code: string, retryable: boolean) =>

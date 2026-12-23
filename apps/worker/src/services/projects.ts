@@ -1,17 +1,21 @@
 /** Project, drawing and job records. Every lookup by a user goes through the owner's ID. */
 import {
   type Drawing,
-  type ErrorCode,
+  type DrawingSummary,
   type Job,
   type JobEvent,
   type JobStatus,
   type Project,
   type ProjectListItem,
+  type Roles,
   type Unit,
   drawingSummarySchema,
+  rolesSchema,
 } from "@planform/shared";
 import type { Env } from "../env";
 import { ApiError, notFound } from "../errors";
+import type { JobRow } from "./jobs";
+import type { ModelRow } from "./models";
 
 export const MAX_PROJECTS_PER_USER = 100;
 
@@ -35,23 +39,13 @@ export interface DrawingRow {
   ir_key: string | null;
   summary: string | null;
   confirmed_unit: Unit | null;
+  /** JSON `Roles`. */
+  user_roles: string;
+  ai_roles: string;
   uploaded_at: string;
 }
 
-interface JobRow {
-  id: string;
-  drawing_id: string;
-  type: "parse";
-  status: JobStatus;
-  attempts: number;
-  error_code: ErrorCode | null;
-  error_message: string | null;
-  created_at: string;
-  started_at: string | null;
-  finished_at: string | null;
-}
-
-const now = () => new Date().toISOString();
+export const now = () => new Date().toISOString();
 
 function toDrawing(row: DrawingRow): Drawing {
   return {
@@ -62,8 +56,21 @@ function toDrawing(row: DrawingRow): Drawing {
     sha256: row.sha256,
     uploaded_at: row.uploaded_at,
     confirmed_unit: row.confirmed_unit,
-    summary: row.summary ? drawingSummarySchema.parse(JSON.parse(row.summary)) : null,
+    user_roles: readRoles(row.user_roles),
+    summary: readSummary(row),
   };
+}
+
+export const readRoles = (json: string): Roles => rolesSchema.parse(JSON.parse(json));
+
+const readSummary = (row: DrawingRow): DrawingSummary | null =>
+  row.summary ? drawingSummarySchema.parse(JSON.parse(row.summary)) : null;
+
+/** The unit to work with, or null while the user still has to confirm it. */
+export function settledUnit(row: DrawingRow): Unit | null {
+  if (row.confirmed_unit) return row.confirmed_unit;
+  const units = readSummary(row)?.units;
+  return units && !units.needs_confirmation ? units.value : null;
 }
 
 function toJob(row: JobRow, events: JobEvent[]): Job {
@@ -80,7 +87,7 @@ function toJob(row: JobRow, events: JobEvent[]): Job {
   };
 }
 
-async function findProject(env: Env, userId: string, projectId: string): Promise<ProjectRow> {
+export async function findProject(env: Env, userId: string, projectId: string): Promise<ProjectRow> {
   const row = await env.DB.prepare("SELECT * FROM projects WHERE id = ? AND user_id = ?")
     .bind(projectId, userId)
     .first<ProjectRow>();
@@ -117,15 +124,17 @@ export async function listProjects(env: Env, userId: string): Promise<ProjectLis
 
 export async function getProject(env: Env, userId: string, projectId: string): Promise<Project> {
   const row = await findProject(env, userId, projectId);
-  const [drawing, job, events] = await env.DB.batch<unknown>([
+  const [drawing, job, events, model] = await env.DB.batch<unknown>([
     env.DB.prepare("SELECT * FROM drawings WHERE id = ?").bind(row.current_drawing_id),
     env.DB.prepare("SELECT * FROM jobs WHERE id = ?").bind(row.current_job_id),
     env.DB.prepare("SELECT at, level, message FROM job_events WHERE job_id = ? ORDER BY id").bind(
       row.current_job_id,
     ),
+    env.DB.prepare("SELECT * FROM models WHERE drawing_id = ?").bind(row.current_drawing_id),
   ]);
   const drawingRow = drawing?.results[0] as DrawingRow | undefined;
   const jobRow = job?.results[0] as JobRow | undefined;
+  const modelRow = model?.results[0] as ModelRow | undefined;
   return {
     id: row.id,
     name: row.name,
@@ -133,6 +142,13 @@ export async function getProject(env: Env, userId: string, projectId: string): P
     updated_at: row.updated_at,
     drawing: drawingRow ? toDrawing(drawingRow) : null,
     job: jobRow ? toJob(jobRow, (events?.results ?? []) as JobEvent[]) : null,
+    model: modelRow
+      ? {
+          revision: modelRow.revision,
+          edited: modelRow.edited === 1,
+          updated_at: modelRow.updated_at,
+        }
+      : null,
   };
 }
 
@@ -164,17 +180,23 @@ export async function renameProject(env: Env, userId: string, projectId: string,
 
 export async function deleteProject(env: Env, userId: string, projectId: string): Promise<void> {
   await findProject(env, userId, projectId);
-  const { results } = await env.DB.prepare(
-    "SELECT source_key, ir_key FROM drawings WHERE project_id = ?",
-  )
-    .bind(projectId)
-    .all<Pick<DrawingRow, "source_key" | "ir_key">>();
-  const keys = results.flatMap((row) => [row.source_key, ...(row.ir_key ? [row.ir_key] : [])]);
   // Files first: if this fails the project is still listed, and deleting it again finishes the work.
-  for (let start = 0; start < keys.length; start += 1000) {
-    await env.FILES.delete(keys.slice(start, start + 1000));
-  }
+  await deleteFolder(env, `${projectFolder(projectId)}/`);
   await env.DB.prepare("DELETE FROM projects WHERE id = ?").bind(projectId).run();
+}
+
+/** Everything that belongs to a project is stored below this key. */
+export const projectFolder = (projectId: string) => `projects/${projectId}`;
+
+export const drawingFolder = (projectId: string, drawingId: string) =>
+  `${projectFolder(projectId)}/drawings/${drawingId}`;
+
+async function deleteFolder(env: Env, prefix: string): Promise<void> {
+  for (;;) {
+    const { objects, truncated } = await env.FILES.list({ prefix });
+    if (objects.length) await env.FILES.delete(objects.map((object) => object.key));
+    if (!truncated) return;
+  }
 }
 
 export async function currentDrawing(
@@ -190,162 +212,6 @@ export async function currentDrawing(
   return row;
 }
 
-export async function confirmUnit(env: Env, userId: string, projectId: string, unit: Unit) {
-  const drawing = await currentDrawing(env, userId, projectId);
-  await env.DB.batch([
-    env.DB.prepare("UPDATE drawings SET confirmed_unit = ? WHERE id = ?").bind(unit, drawing.id),
-    env.DB.prepare("UPDATE projects SET updated_at = ? WHERE id = ?").bind(now(), projectId),
-  ]);
-}
-
 export async function assertOwned(env: Env, userId: string, projectId: string): Promise<void> {
   await findProject(env, userId, projectId);
-}
-
-/** Records an uploaded file and starts parsing it. */
-export async function addDrawing(
-  env: Env,
-  projectId: string,
-  drawing: Pick<DrawingRow, "id" | "filename" | "size_bytes" | "sha256" | "source_key">,
-): Promise<void> {
-  await startParse(env, projectId, drawing.id, [
-    env.DB.prepare(
-      `INSERT INTO drawings (id, project_id, filename, format, size_bytes, sha256, source_key, uploaded_at)
-       VALUES (?, ?, ?, 'dxf', ?, ?, ?, ?)`,
-    ).bind(
-      drawing.id,
-      projectId,
-      drawing.filename,
-      drawing.size_bytes,
-      drawing.sha256,
-      drawing.source_key,
-      now(),
-    ),
-  ]);
-}
-
-/** Parses the current drawing again, for example after a temporary failure. */
-export async function restartParse(env: Env, userId: string, projectId: string): Promise<void> {
-  const drawing = await currentDrawing(env, userId, projectId);
-  const active = await env.DB.prepare(
-    "SELECT 1 FROM jobs WHERE drawing_id = ? AND status IN ('queued', 'processing')",
-  )
-    .bind(drawing.id)
-    .first();
-  if (active) throw new ApiError("conflict", "This drawing is already being processed.");
-  await startParse(env, projectId, drawing.id, []);
-}
-
-async function startParse(
-  env: Env,
-  projectId: string,
-  drawingId: string,
-  first: D1PreparedStatement[],
-): Promise<void> {
-  const jobId = crypto.randomUUID();
-  const at = now();
-  await env.DB.batch([
-    ...first,
-    env.DB.prepare(
-      "INSERT INTO jobs (id, drawing_id, type, status, created_at) VALUES (?, ?, 'parse', 'queued', ?)",
-    ).bind(jobId, drawingId, at),
-    env.DB.prepare(
-      "INSERT INTO job_events (job_id, at, level, message) VALUES (?, ?, 'info', 'Waiting to be processed.')",
-    ).bind(jobId, at),
-    env.DB.prepare(
-      "UPDATE projects SET current_drawing_id = ?, current_job_id = ?, updated_at = ? WHERE id = ?",
-    ).bind(drawingId, jobId, at, projectId),
-  ]);
-  try {
-    await env.JOBS.send({ job_id: jobId });
-  } catch (error) {
-    // The file is safe. Fail the job so the user can start it again instead of waiting for nothing.
-    const message = "Processing could not be started. Try again in a moment.";
-    await failJob(env, jobId, "enqueue_failed", message);
-    throw new ApiError("enqueue_failed", message);
-  }
-}
-
-// --- Job state, used by the queue consumers ---
-
-export interface ClaimedJob {
-  id: string;
-  drawing_id: string;
-  source_key: string;
-  /** Result of an earlier run, replaced when this one succeeds. */
-  ir_key: string | null;
-  sha256: string;
-}
-
-/** Marks a job as running. Returns null when it no longer exists or has already finished. */
-export async function claimJob(env: Env, jobId: string): Promise<ClaimedJob | null> {
-  const { meta } = await env.DB.prepare(
-    `UPDATE jobs SET status = 'processing', attempts = attempts + 1, started_at = ?,
-       error_code = NULL, error_message = NULL
-     WHERE id = ? AND status IN ('queued', 'processing')`,
-  )
-    .bind(now(), jobId)
-    .run();
-  if (meta.changes === 0) return null;
-  await addEvent(env, jobId, "info", "Reading the drawing.");
-  return env.DB.prepare(
-    `SELECT j.id, j.drawing_id, d.source_key, d.ir_key, d.sha256
-     FROM jobs j JOIN drawings d ON d.id = j.drawing_id WHERE j.id = ?`,
-  )
-    .bind(jobId)
-    .first<ClaimedJob>();
-}
-
-/** Stores the result. Returns false when the project was deleted in the meantime. */
-export async function completeJob(
-  env: Env,
-  job: ClaimedJob,
-  irKey: string,
-  summary: string,
-  message: string,
-): Promise<boolean> {
-  const drawing = await env.DB.prepare("UPDATE drawings SET ir_key = ?, summary = ? WHERE id = ?")
-    .bind(irKey, summary, job.drawing_id)
-    .run();
-  if (drawing.meta.changes === 0) return false;
-  await env.DB.batch([
-    env.DB.prepare("UPDATE jobs SET status = 'succeeded', finished_at = ? WHERE id = ?").bind(
-      now(),
-      job.id,
-    ),
-    env.DB.prepare(
-      "INSERT INTO job_events (job_id, at, level, message) VALUES (?, ?, 'info', ?)",
-    ).bind(job.id, now(), message),
-  ]);
-  return true;
-}
-
-export async function requeueJob(env: Env, jobId: string, message: string): Promise<void> {
-  const { meta } = await env.DB.prepare(
-    "UPDATE jobs SET status = 'queued' WHERE id = ? AND status = 'processing'",
-  )
-    .bind(jobId)
-    .run();
-  if (meta.changes) await addEvent(env, jobId, "warning", message);
-}
-
-export async function failJob(
-  env: Env,
-  jobId: string,
-  code: ErrorCode,
-  message: string,
-): Promise<void> {
-  const { meta } = await env.DB.prepare(
-    `UPDATE jobs SET status = 'failed', error_code = ?, error_message = ?, finished_at = ?
-     WHERE id = ? AND status IN ('queued', 'processing')`,
-  )
-    .bind(code, message, now(), jobId)
-    .run();
-  if (meta.changes) await addEvent(env, jobId, "error", message);
-}
-
-async function addEvent(env: Env, jobId: string, level: JobEvent["level"], message: string) {
-  await env.DB.prepare("INSERT INTO job_events (job_id, at, level, message) VALUES (?, ?, ?, ?)")
-    .bind(jobId, now(), level, message)
-    .run();
 }

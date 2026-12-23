@@ -8,11 +8,14 @@
     // Comma-separated origins that may send write requests.
     "APP_ORIGINS": "http://localhost:3000",
     "CAD_PROCESSOR_URL": "http://localhost:8000",
+    // Any service with the chat completions API. Used only when the secret AI_API_KEY is set.
+    "AI_BASE_URL": "https://api.deepseek.com",
+    "AI_MODEL": "deepseek-flash",
     "MAX_UPLOAD_BYTES": "52428800",
     // "development" drops the Secure flag from the session cookie. Set "production" when deploying.
     "ENVIRONMENT": "development"
   },
-  // Secret (wrangler secret put): CAD_PROCESSOR_SECRET
+  // Secrets (wrangler secret put): CAD_PROCESSOR_SECRET, and optionally AI_API_KEY
   "d1_databases": [
     {
       "binding": "DB",
@@ -29,7 +32,7 @@
         // One drawing per invocation: each parse may take minutes.
         "max_batch_size": 1,
         "max_batch_timeout": 0,
-        // Keep in step with MAX_DELIVERIES in src/queues/parse.ts.
+        // Keep in step with MAX_DELIVERIES in src/queues/jobs.ts.
         "max_retries": 3,
         "dead_letter_queue": "cad-jobs-dlq"
       },

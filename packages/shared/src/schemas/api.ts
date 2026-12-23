@@ -1,6 +1,13 @@
 /** Payloads exchanged between the browser and the Worker. */
 import { z } from "zod";
 import { drawingSummarySchema, unitSchema } from "./ir";
+import {
+  buildingModelSchema,
+  detectionReportSchema,
+  resolutionSchema,
+  roleQuestionSchema,
+  rolesSchema,
+} from "./model";
 
 export const errorCodeSchema = z.enum([
   // Request problems
@@ -51,7 +58,8 @@ export type JobEvent = z.infer<typeof jobEventSchema>;
 
 export const jobSchema = z.object({
   id: z.string(),
-  type: z.enum(["parse"]),
+  /** `parse` reads the file, `detect` looks for walls and rooms. A detection follows every parse. */
+  type: z.enum(["parse", "detect"]),
   status: jobStatusSchema,
   attempts: z.int().nonnegative(),
   error: z.object({ code: errorCodeSchema, message: z.string() }).nullable(),
@@ -71,9 +79,21 @@ export const drawingSchema = z.object({
   uploaded_at: z.string(),
   /** Unit chosen by the user. Overrides whatever the file says. */
   confirmed_unit: unitSchema.nullable(),
+  /** What the user said layers and blocks hold. Overrides names and the AI. */
+  user_roles: rolesSchema,
   summary: drawingSummarySchema.nullable(),
 });
 export type Drawing = z.infer<typeof drawingSchema>;
+
+/** Where the building model of a project stands. The model itself is fetched separately. */
+export const modelInfoSchema = z.object({
+  /** Goes up with every change. A save must name the revision that it is based on. */
+  revision: z.int().positive(),
+  /** Changed by a person since the last detection. */
+  edited: z.boolean(),
+  updated_at: z.string(),
+});
+export type ModelInfo = z.infer<typeof modelInfoSchema>;
 
 export const projectListItemSchema = z.object({
   id: z.string(),
@@ -94,6 +114,7 @@ export const projectSchema = z.object({
   updated_at: z.string(),
   drawing: drawingSchema.nullable(),
   job: jobSchema.nullable(),
+  model: modelInfoSchema.nullable(),
 });
 export type Project = z.infer<typeof projectSchema>;
 
@@ -103,8 +124,42 @@ export const createProjectSchema = z.object({ name: projectNameSchema });
 export const updateProjectSchema = z.object({ name: projectNameSchema });
 export const confirmUnitSchema = z.object({ unit: unitSchema });
 
+export const startDetectionSchema = z.object({ user_roles: rolesSchema });
+
+/** What the AI contributed to a detection. It only ever names layers and blocks. */
+export const aiReportSchema = z.object({
+  status: z.enum(["not_needed", "not_configured", "used", "rejected", "failed"]),
+  /** Names that were sent, and how many of them got a usable answer. */
+  asked: z.int().nonnegative(),
+  answered: z.int().nonnegative(),
+});
+export type AiReport = z.infer<typeof aiReportSchema>;
+
+export const modelDocumentSchema = z.object({
+  revision: z.int().positive(),
+  edited: z.boolean(),
+  model: buildingModelSchema,
+  resolution: resolutionSchema,
+  report: detectionReportSchema,
+  /** Layers and blocks whose meaning is still unknown. */
+  questions: z.array(roleQuestionSchema),
+  ai: aiReportSchema,
+});
+export type ModelDocument = z.infer<typeof modelDocumentSchema>;
+
+export const saveModelSchema = z.object({ revision: z.int().positive(), model: buildingModelSchema });
+export type SaveModel = z.infer<typeof saveModelSchema>;
+
+export const savedModelSchema = z.object({
+  revision: z.int().positive(),
+  resolution: resolutionSchema,
+});
+export type SavedModel = z.infer<typeof savedModelSchema>;
+
 export const configSchema = z.object({
   max_upload_bytes: z.int().positive(),
   accepted_extensions: z.array(z.string()),
+  /** Host that names of unknown layers and blocks are sent to, or null when no AI is set up. */
+  ai_host: z.string().nullable(),
 });
 export type Config = z.infer<typeof configSchema>;

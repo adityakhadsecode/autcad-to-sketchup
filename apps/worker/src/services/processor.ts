@@ -1,17 +1,29 @@
 /** Client for the Python CAD processor. */
 import {
+  type BuildingModel,
+  type DetectionOptions,
+  type DetectionResult,
   type DrawingSummary,
   type ErrorCode,
+  PROCESSOR_DETECT_PATH,
   PROCESSOR_HEADERS,
   PROCESSOR_PARSE_PATH,
+  PROCESSOR_RESOLVE_PATH,
+  type Resolution,
+  detectionResultSchema,
   drawingSummarySchema,
   processorErrorSchema,
+  resolutionSchema,
   signRequest,
 } from "@planform/shared";
+import type { z } from "zod";
 import type { Env } from "../env";
+import { logError } from "../errors";
 
-/** Longer than the processor's own limit (120 s), which gives a more useful error. */
-const TIMEOUT_MS = 150_000;
+/** Longer than the processor's own limits, which give a more useful error. */
+const TIMEOUT_MS = { parse: 150_000, detect: 90_000, resolve: 30_000 };
+/** Someone waits for a check of an edited model, so a busy processor is tried again at once. */
+const RESOLVE_RETRY_DELAYS_MS = [300, 1000];
 
 export class ProcessorFailure extends Error {
   constructor(
@@ -23,11 +35,15 @@ export class ProcessorFailure extends Error {
   }
 }
 
+const invalidAnswer = () =>
+  new ProcessorFailure("processor_error", "The drawing service gave an invalid answer.", true);
+
 export interface ParseResult {
   summary: DrawingSummary;
   /** The IR document. Not buffered: it can be tens of megabytes. */
   body: ReadableStream;
   size: number;
+  sha256: string;
 }
 
 export async function parseDrawing(
@@ -35,28 +51,97 @@ export async function parseDrawing(
   source: ReadableStream,
   sha256: string,
 ): Promise<ParseResult> {
-  const timestamp = Math.floor(Date.now() / 1000).toString();
-  const signature = await signRequest(env.CAD_PROCESSOR_SECRET, {
-    timestamp,
-    method: "POST",
-    path: PROCESSOR_PARSE_PATH,
-    contentSha256: sha256,
-  });
+  const response = await call(env, PROCESSOR_PARSE_PATH, TIMEOUT_MS.parse, source, sha256);
+  const size = Number(response.headers.get("Content-Length"));
+  const summary = decodeSummary(response.headers.get(PROCESSOR_HEADERS.summary));
+  const digest = response.headers.get(PROCESSOR_HEADERS.contentSha256) ?? "";
+  if (!response.body || !size || !summary || !/^[0-9a-f]{64}$/.test(digest)) {
+    await response.body?.cancel();
+    throw invalidAnswer();
+  }
+  return { summary, body: response.body, size, sha256: digest };
+}
 
+export interface StoredDrawing {
+  body: ReadableStream;
+  size: number;
+  sha256: string;
+}
+
+export async function detectElements(
+  env: Env,
+  drawing: StoredDrawing,
+  options: DetectionOptions,
+): Promise<DetectionResult> {
+  const head = new TextEncoder().encode(JSON.stringify(options));
+  const { readable, writable } = new FixedLengthStream(head.byteLength + drawing.size);
+  const send = async () => {
+    const writer = writable.getWriter();
+    await writer.write(head);
+    writer.releaseLock();
+    await drawing.body.pipeTo(writable);
+  };
+  const [response] = await Promise.all([
+    call(env, PROCESSOR_DETECT_PATH, TIMEOUT_MS.detect, readable, drawing.sha256, head),
+    // The processor may answer, for example that it is busy, before it has read everything. The
+    // answer says what is wrong; the broken upload is only a consequence.
+    send().catch(() => undefined),
+  ]);
+  return readAnswer(response, detectionResultSchema);
+}
+
+/** Derives footprints, rooms and warnings from a model. */
+export async function resolveModel(env: Env, model: BuildingModel): Promise<Resolution> {
+  const body = new TextEncoder().encode(JSON.stringify(model));
+  const sha256 = await digestHex(body);
+  for (let attempt = 0; ; attempt++) {
+    try {
+      const response = await call(env, PROCESSOR_RESOLVE_PATH, TIMEOUT_MS.resolve, body, sha256);
+      return await readAnswer(response, resolutionSchema);
+    } catch (error) {
+      const delay = RESOLVE_RETRY_DELAYS_MS[attempt];
+      const busy = error instanceof ProcessorFailure && error.code === "processor_busy";
+      if (!busy || delay === undefined) throw error;
+      await scheduler.wait(delay);
+    }
+  }
+}
+
+async function call(
+  env: Env,
+  path: string,
+  timeout: number,
+  body: ReadableStream | Uint8Array<ArrayBuffer>,
+  sha256: string,
+  options?: Uint8Array<ArrayBuffer>,
+): Promise<Response> {
+  const timestamp = Math.floor(Date.now() / 1000).toString();
+  const optionsSha256 = options ? await digestHex(options) : undefined;
+  const headers = new Headers({
+    "Content-Type": "application/octet-stream",
+    // The length must be known to stream an answer into R2, so it may not be compressed.
+    "Accept-Encoding": "identity",
+    [PROCESSOR_HEADERS.timestamp]: timestamp,
+    [PROCESSOR_HEADERS.contentSha256]: sha256,
+    [PROCESSOR_HEADERS.signature]: await signRequest(env.CAD_PROCESSOR_SECRET, {
+      timestamp,
+      method: "POST",
+      path,
+      contentSha256: sha256,
+      optionsSha256,
+    }),
+  });
+  if (options && optionsSha256) {
+    headers.set(PROCESSOR_HEADERS.optionsLength, String(options.byteLength));
+    headers.set(PROCESSOR_HEADERS.optionsSha256, optionsSha256);
+  }
   let response: Response;
   try {
-    response = await fetch(new URL(PROCESSOR_PARSE_PATH, env.CAD_PROCESSOR_URL), {
+    response = await fetch(new URL(path, env.CAD_PROCESSOR_URL), {
       method: "POST",
-      body: source,
-      headers: {
-        "Content-Type": "application/octet-stream",
-        // The length must be known to stream the answer into R2, so it may not be compressed.
-        "Accept-Encoding": "identity",
-        [PROCESSOR_HEADERS.timestamp]: timestamp,
-        [PROCESSOR_HEADERS.contentSha256]: sha256,
-        [PROCESSOR_HEADERS.signature]: signature,
-      },
-      signal: AbortSignal.timeout(TIMEOUT_MS),
+      body,
+      headers,
+      signal: AbortSignal.timeout(timeout),
     });
   } catch {
     throw new ProcessorFailure(
@@ -65,16 +150,15 @@ export async function parseDrawing(
       true,
     );
   }
-
   if (!response.ok) throw await readFailure(response);
+  return response;
+}
 
-  const size = Number(response.headers.get("Content-Length"));
-  const summary = decodeSummary(response.headers.get(PROCESSOR_HEADERS.summary));
-  if (!response.body || !size || !summary) {
-    await response.body?.cancel();
-    throw new ProcessorFailure("processor_error", "The drawing service gave an invalid answer.", true);
-  }
-  return { summary, body: response.body, size };
+async function readAnswer<T>(response: Response, schema: z.ZodType<T>): Promise<T> {
+  const parsed = schema.safeParse(await response.json().catch(() => null));
+  if (parsed.success) return parsed.data;
+  logError("the CAD processor broke the contract", parsed.error.issues.slice(0, 3).map(String));
+  throw invalidAnswer();
 }
 
 async function readFailure(response: Response): Promise<ProcessorFailure> {
@@ -85,7 +169,7 @@ async function readFailure(response: Response): Promise<ProcessorFailure> {
   const { code, message, retryable } = parsed.data.error;
   if (code === "unauthenticated") {
     // A configuration problem on our side. The user's session has nothing to do with it.
-    console.error(JSON.stringify({ message: "CAD processor refused the request signature" }));
+    logError("CAD processor refused the request signature", message);
     return new ProcessorFailure("processor_error", "The drawing service failed.", true);
   }
   return new ProcessorFailure(code, message, retryable);
@@ -100,4 +184,9 @@ function decodeSummary(header: string | null): DrawingSummary | null {
   } catch {
     return null;
   }
+}
+
+async function digestHex(bytes: Uint8Array<ArrayBuffer>): Promise<string> {
+  const digest = await crypto.subtle.digest("SHA-256", bytes);
+  return Array.from(new Uint8Array(digest), (byte) => byte.toString(16).padStart(2, "0")).join("");
 }
