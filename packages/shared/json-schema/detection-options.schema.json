@@ -1,0 +1,169 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "type": "object",
+  "properties": {
+    "unit": {
+      "type": "string",
+      "enum": [
+        "mm",
+        "cm",
+        "dm",
+        "m",
+        "km",
+        "in",
+        "ft",
+        "yd"
+      ]
+    },
+    "user_roles": {
+      "type": "object",
+      "properties": {
+        "layers": {
+          "type": "object",
+          "propertyNames": {
+            "type": "string",
+            "maxLength": 300
+          },
+          "additionalProperties": {
+            "type": "string",
+            "enum": [
+              "wall",
+              "door",
+              "window",
+              "column",
+              "stair",
+              "room",
+              "furniture",
+              "fixture",
+              "slab",
+              "roof",
+              "structure",
+              "services",
+              "grid",
+              "dimension",
+              "text",
+              "hatch",
+              "site",
+              "sheet",
+              "other"
+            ]
+          }
+        },
+        "blocks": {
+          "type": "object",
+          "propertyNames": {
+            "type": "string",
+            "maxLength": 300
+          },
+          "additionalProperties": {
+            "type": "string",
+            "enum": [
+              "wall",
+              "door",
+              "window",
+              "column",
+              "stair",
+              "room",
+              "furniture",
+              "fixture",
+              "slab",
+              "roof",
+              "structure",
+              "services",
+              "grid",
+              "dimension",
+              "text",
+              "hatch",
+              "site",
+              "sheet",
+              "other"
+            ]
+          }
+        }
+      },
+      "required": [
+        "layers",
+        "blocks"
+      ],
+      "additionalProperties": false
+    },
+    "ai_roles": {
+      "type": "object",
+      "properties": {
+        "layers": {
+          "type": "object",
+          "propertyNames": {
+            "type": "string",
+            "maxLength": 300
+          },
+          "additionalProperties": {
+            "type": "string",
+            "enum": [
+              "wall",
+              "door",
+              "window",
+              "column",
+              "stair",
+              "room",
+              "furniture",
+              "fixture",
+              "slab",
+              "roof",
+              "structure",
+              "services",
+              "grid",
+              "dimension",
+              "text",
+              "hatch",
+              "site",
+              "sheet",
+              "other"
+            ]
+          }
+        },
+        "blocks": {
+          "type": "object",
+          "propertyNames": {
+            "type": "string",
+            "maxLength": 300
+          },
+          "additionalProperties": {
+            "type": "string",
+            "enum": [
+              "wall",
+              "door",
+              "window",
+              "column",
+              "stair",
+              "room",
+              "furniture",
+              "fixture",
+              "slab",
+              "roof",
+              "structure",
+              "services",
+              "grid",
+              "dimension",
+              "text",
+              "hatch",
+              "site",
+              "sheet",
+              "other"
+            ]
+          }
+        }
+      },
+      "required": [
+        "layers",
+        "blocks"
+      ],
+      "additionalProperties": false
+    }
+  },
+  "required": [
+    "unit",
+    "user_roles",
+    "ai_roles"
+  ],
+  "additionalProperties": false
+}

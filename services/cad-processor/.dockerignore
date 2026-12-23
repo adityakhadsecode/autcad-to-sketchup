@@ -1,6 +1,7 @@
 .venv
 tests
 scripts
+evaluation
 **/__pycache__
 .pytest_cache
 .ruff_cache

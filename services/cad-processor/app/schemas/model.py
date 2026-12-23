@@ -1,0 +1,202 @@
+"""Pydantic mirror of packages/shared/src/schemas/model.ts, which is the source of truth.
+
+Lengths and coordinates are in drawing units. A value the drawing does not show is None.
+"""
+
+from typing import Annotated, Literal, get_args
+
+from pydantic import Field
+
+from app.schemas.ir import LayerCategory, Model, Unit
+
+SCHEMA_VERSION = "1.0.0"
+
+#: Limit for walls, openings and columns.
+MAX_ELEMENTS = 5000
+
+Coordinate = Annotated[float, Field(ge=-1e13, le=1e13)]
+Point = tuple[Coordinate, Coordinate]
+Length = Annotated[float, Field(gt=0, le=1e12)]
+Distance = Annotated[float, Field(ge=0, le=1e12)]
+Id = Annotated[str, Field(min_length=1, max_length=64)]
+
+Role = LayerCategory | Literal["other"]
+ROLES: tuple[str, ...] = (*get_args(LayerCategory), "other")
+
+
+class Source(Model):
+    method: Literal["rules", "ai", "user"]
+    confidence: float = Field(ge=0, le=1)
+    entity_ids: list[Annotated[str, Field(max_length=64)]] = Field(max_length=100)
+    evidence: list[Annotated[str, Field(max_length=300)]] = Field(max_length=10)
+
+
+class Wall(Model):
+    id: Id
+    start: Point
+    end: Point
+    thickness: Length | None
+    height: Length | None = None
+    classification: Literal["external", "internal"] | None = None
+    source: Source
+
+
+class Swing(Model):
+    hinge: Literal["start", "end", "both"]
+    side: Literal["left", "right"]
+
+
+OpeningKind = Literal["door", "window", "opening"]
+
+
+class Opening(Model):
+    id: Id
+    kind: OpeningKind
+    wall_id: Id
+    position: Distance
+    width: Length
+    height: Length | None = None
+    sill: Distance | None = None
+    swing: Swing | None = None
+    source: Source
+
+
+class PolygonShape(Model):
+    type: Literal["polygon"] = "polygon"
+    points: list[Point] = Field(min_length=3, max_length=200)
+
+
+class CircleShape(Model):
+    type: Literal["circle"] = "circle"
+    center: Point
+    radius: Length
+
+
+class Column(Model):
+    id: Id
+    shape: Annotated[PolygonShape | CircleShape, Field(discriminator="type")]
+    height: Length | None = None
+    source: Source
+
+
+class Stair(Model):
+    id: Id
+    outline: list[Point] = Field(min_length=3, max_length=200)
+    step_lines: Annotated[int, Field(gt=0)] | None
+    source: Source
+
+
+class Room(Model):
+    id: Id
+    name: str = Field(min_length=1, max_length=120)
+    anchor: Point
+    source: Source
+
+
+class Heights(Model):
+    wall: Length | None = None
+    door: Length | None = None
+    window_sill: Distance | None = None
+    window_head: Length | None = None
+
+
+class BuildingModel(Model):
+    schema_version: Literal["1.0.0"] = SCHEMA_VERSION
+    unit: Unit
+    heights: Heights
+    walls: list[Wall] = Field(max_length=MAX_ELEMENTS)
+    openings: list[Opening] = Field(max_length=MAX_ELEMENTS)
+    columns: list[Column] = Field(max_length=MAX_ELEMENTS)
+    stairs: list[Stair] = Field(max_length=500)
+    rooms: list[Room] = Field(max_length=2000)
+
+
+# --- Resolution ---
+
+Polygon = list[list[Point]]
+Exposure = Literal["external", "internal"]
+IssueCode = Literal[
+    "thickness_missing",
+    "wall_end_loose",
+    "walls_overlap",
+    "opening_outside_wall",
+    "openings_overlap",
+    "room_not_enclosed",
+    "door_without_wall",
+    "curved_wall",
+]
+
+
+class ModelIssue(Model):
+    code: IssueCode
+    severity: Literal["info", "warning", "error"]
+    message: str
+    element_ids: list[str] = Field(default_factory=list)
+    location: Point | None = None
+
+
+class ResolvedWall(Model):
+    wall_id: str
+    footprint: list[Polygon]
+    exposure: Exposure | None
+
+
+class ResolvedRoom(Model):
+    room_id: str | None
+    boundary: Polygon
+    area: float = Field(gt=0)
+    label_point: Point
+
+
+class Resolution(Model):
+    walls: list[ResolvedWall]
+    rooms: list[ResolvedRoom]
+    issues: list[ModelIssue]
+
+
+# --- Detection ---
+
+RoleName = Annotated[str, Field(max_length=300)]
+
+
+class Roles(Model):
+    layers: dict[RoleName, Role] = Field(default_factory=dict)
+    blocks: dict[RoleName, Role] = Field(default_factory=dict)
+
+
+class DetectionOptions(Model):
+    unit: Unit
+    user_roles: Roles = Roles()
+    ai_roles: Roles = Roles()
+
+
+class RoleAssignment(Model):
+    kind: Literal["layer", "block"]
+    name: str
+    role: Role | None
+    origin: Literal["user", "name", "ai", "none"]
+    count: int
+
+
+class RoleQuestion(Model):
+    id: str
+    kind: Literal["layer", "block"]
+    name: str
+    count: int
+    contents: dict[str, int]
+    size_m: tuple[float, float] | None
+
+
+class DetectionReport(Model):
+    roles: list[RoleAssignment]
+    wall_layers: list[str]
+    guessed_wall_layers: bool
+    issues: list[ModelIssue]
+    duration_ms: int
+
+
+class DetectionResult(Model):
+    model: BuildingModel
+    resolution: Resolution
+    report: DetectionReport
+    questions: list[RoleQuestion]

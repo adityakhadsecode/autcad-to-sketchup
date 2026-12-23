@@ -1,4 +1,4 @@
-"""Runs a parse in its own process, so a hostile or broken file can only harm itself."""
+"""Runs each job in its own process, so a hostile or broken file can only harm itself."""
 
 import asyncio
 import json
@@ -6,8 +6,6 @@ import logging
 import os
 import sys
 from pathlib import Path
-
-from pydantic import ValidationError
 
 from app.config import Settings
 from app.errors import ProcessingError
@@ -33,14 +31,50 @@ def _child_environment() -> dict[str, str]:
 
 
 async def run_parse(source: Path, target: Path, settings: Settings) -> DrawingSummary:
+    summary = await _run(
+        settings,
+        settings.parse_timeout_seconds,
+        f"Reading the drawing took longer than {settings.parse_timeout_seconds:g} seconds. "
+        "Remove unused blocks and layers, run PURGE, and try again.",
+        "parse",
+        source,
+        target,
+        str(settings.max_entities),
+    )
+    return DrawingSummary.model_validate(summary)
+
+
+async def run_detect(source: Path, options: Path, target: Path, settings: Settings) -> None:
+    await _run(
+        settings,
+        settings.detect_timeout_seconds,
+        f"Looking for walls took longer than {settings.detect_timeout_seconds:g} seconds. "
+        "Try a file that holds only one floor plan.",
+        "detect",
+        source,
+        target,
+        options,
+    )
+
+
+async def run_resolve(source: Path, target: Path, settings: Settings) -> None:
+    await _run(
+        settings,
+        settings.resolve_timeout_seconds,
+        "Checking the plan took too long.",
+        "resolve",
+        source,
+        target,
+    )
+
+
+async def _run(settings: Settings, timeout: float, timeout_message: str, *arguments: Path | str):
     process = await asyncio.create_subprocess_exec(
         sys.executable,
         "-m",
-        "app.parse_job",
-        str(source),
-        str(target),
-        str(settings.max_entities),
+        "app.job",
         str(settings.memory_limit_mb),
+        *(str(argument) for argument in arguments),
         cwd=_SERVICE_ROOT,
         env=_child_environment(),
         stdin=asyncio.subprocess.DEVNULL,
@@ -48,15 +82,9 @@ async def run_parse(source: Path, target: Path, settings: Settings) -> DrawingSu
         stderr=asyncio.subprocess.PIPE,
     )
     try:
-        stdout, stderr = await asyncio.wait_for(
-            process.communicate(), settings.parse_timeout_seconds
-        )
+        stdout, stderr = await asyncio.wait_for(process.communicate(), timeout)
     except TimeoutError:
-        raise ProcessingError(
-            "processing_timeout",
-            f"Reading the drawing took longer than {settings.parse_timeout_seconds:g} seconds. "
-            "Remove unused blocks and layers, run PURGE, and try again.",
-        ) from None
+        raise ProcessingError("processing_timeout", timeout_message) from None
     finally:
         # Also reached when the client disconnects and this task is cancelled.
         if process.returncode is None:
@@ -66,11 +94,12 @@ async def run_parse(source: Path, target: Path, settings: Settings) -> DrawingSu
     try:
         result = json.loads(stdout.splitlines()[-1])
         if result["ok"]:
-            return DrawingSummary.model_validate(result["summary"])
+            return result["summary"]
         error = result["error"]
-    except (IndexError, KeyError, ValueError, ValidationError):
+    except (IndexError, KeyError, ValueError):
         logger.error(
-            "parse process failed: exit=%s stderr=%s",
+            "%s process failed: exit=%s stderr=%s",
+            arguments[0],
             process.returncode,
             stderr.decode(errors="replace")[-_MAX_LOGGED_STDERR:],
         )

@@ -10,6 +10,7 @@ from fastapi.testclient import TestClient
 
 from app.config import Settings, get_settings
 from app.main import app
+from app.pipeline import parse_drawing
 from app.security import sign
 from tests.conftest import SAMPLES
 
@@ -31,18 +32,25 @@ def configure(**values) -> None:
     app.dependency_overrides[get_settings] = lambda: Settings(secret=SECRET, **values)
 
 
-def post(client: TestClient, body: bytes, claimed: bytes | None = None, secret: str = SECRET):
+def post(
+    client: TestClient,
+    body: bytes,
+    claimed: bytes | None = None,
+    secret: str = SECRET,
+    path: str = "/v1/parse",
+    options: bytes = b"",
+    claimed_options: bytes | None = None,
+):
     digest = hashlib.sha256(body if claimed is None else claimed).hexdigest()
     timestamp = str(int(time.time()))
-    return client.post(
-        "/v1/parse",
-        content=body,
-        headers={
-            "x-timestamp": timestamp,
-            "x-content-sha256": digest,
-            "x-signature": sign(secret, timestamp, "POST", "/v1/parse", digest),
-        },
-    )
+    headers = {"x-timestamp": timestamp, "x-content-sha256": digest}
+    options_digest = ""
+    if options:
+        claimed_options = options if claimed_options is None else claimed_options
+        options_digest = hashlib.sha256(claimed_options).hexdigest()
+        headers |= {"x-options-length": str(len(options)), "x-options-sha256": options_digest}
+    headers["x-signature"] = sign(secret, timestamp, "POST", path, digest, options_digest)
+    return client.post(path, content=options + body, headers=headers)
 
 
 def test_parses_a_drawing(client, tmp_path):
@@ -50,6 +58,7 @@ def test_parses_a_drawing(client, tmp_path):
     assert response.status_code == 200
     assert int(response.headers["content-length"]) == len(response.content)
     document = response.json()
+    assert response.headers["x-content-sha256"] == hashlib.sha256(response.content).hexdigest()
     summary = json.loads(base64.urlsafe_b64decode(response.headers["x-drawing-summary"]))
     assert summary["entity_count"] == len(document["entities"]) > 100
     assert list(tmp_path.glob("cad-*")) == []  # nothing left behind
@@ -115,6 +124,82 @@ def test_busy_service_says_so(client):
         "message": "All processing slots are in use.",
         "retryable": True,
     }
+
+
+OPTIONS = b'{"unit": "mm"}'
+
+
+@pytest.fixture(scope="module")
+def apartment_ir() -> bytes:
+    return parse_drawing(SAMPLES / "apartment.dxf").model_dump_json().encode()
+
+
+def test_detects_and_resolves(client, tmp_path, apartment_ir):
+    found = post(client, apartment_ir, path="/v1/detect", options=OPTIONS)
+    assert found.status_code == 200, found.text
+    detection = found.json()
+    assert len(detection["model"]["walls"]) > 5
+    assert detection["report"]["guessed_wall_layers"] is False
+
+    resolved = post(client, json.dumps(detection["model"]).encode(), path="/v1/resolve")
+    assert resolved.status_code == 200, resolved.text
+    assert resolved.json() == detection["resolution"]
+    assert list(tmp_path.glob("cad-*")) == []
+
+
+def test_detection_needs_options(client, apartment_ir):
+    response = post(client, apartment_ir, path="/v1/detect")
+    assert (response.status_code, response.json()["error"]["code"]) == (400, "bad_request")
+    configure(max_options_bytes=5)
+    response = post(client, apartment_ir, path="/v1/detect", options=OPTIONS)
+    assert (response.status_code, response.json()["error"]["code"]) == (400, "bad_request")
+
+
+def test_altered_options_are_refused(client, apartment_ir):
+    response = post(
+        client, apartment_ir, path="/v1/detect", options=OPTIONS, claimed_options=b'{"unit": "m"}'
+    )
+    assert response.json()["error"]["code"] == "integrity_mismatch"
+
+
+def test_a_signature_is_valid_for_one_path_only(client):
+    digest = hashlib.sha256(b"{}").hexdigest()
+    timestamp = str(int(time.time()))
+    headers = {
+        "x-timestamp": timestamp,
+        "x-content-sha256": digest,
+        "x-signature": sign(SECRET, timestamp, "POST", "/v1/parse", digest),
+    }
+    assert client.post("/v1/resolve", content=b"{}", headers=headers).status_code == 401
+
+
+@pytest.mark.parametrize(
+    "body",
+    [
+        b"",
+        b"[]",
+        b"{}",
+        b"not json",
+        b'{"schema_version": "1.0.0", "unit": "mm", "walls": [{"start": [NaN, 0]}]}',
+    ],
+)
+def test_invalid_models_are_refused_without_echoing_them(client, body):
+    response = post(client, body, path="/v1/resolve")
+    assert response.status_code == 400
+    error = response.json()["error"]
+    assert (error["code"], error["retryable"]) == ("bad_request", False)
+    assert "not json" not in error["message"]
+
+
+def test_each_job_has_its_own_limits(client, apartment_ir):
+    configure(detect_timeout_seconds=0.05, resolve_timeout_seconds=0.05, max_model_bytes=1)
+    slow = post(client, apartment_ir, path="/v1/detect", options=OPTIONS)
+    assert slow.json()["error"]["code"] == "processing_timeout"
+    large = post(client, b"{}", path="/v1/resolve")
+    assert large.json()["error"]["code"] == "file_too_large"
+    configure(max_ir_bytes=10)
+    large = post(client, apartment_ir, path="/v1/detect", options=OPTIONS)
+    assert large.json()["error"]["code"] == "file_too_large"
 
 
 def test_service_needs_a_real_secret(monkeypatch):

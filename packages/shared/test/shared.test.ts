@@ -26,13 +26,17 @@ describe("request signing", () => {
   const input = { timestamp: "1700000000", method: "post", path: "/v1/parse", contentSha256: "ab".repeat(32) };
 
   it("produces a stable canonical form", () => {
-    expect(canonicalRequest(input)).toBe(`v1\n1700000000\nPOST\n/v1/parse\n${"ab".repeat(32)}`);
+    expect(canonicalRequest(input)).toBe(`v2\n1700000000\nPOST\n/v1/parse\n${"ab".repeat(32)}\n`);
   });
 
-  // The same vector is asserted in services/cad-processor/tests/test_security.py.
-  it("matches the shared test vector", async () => {
+  // The same vectors are asserted in services/cad-processor/tests/test_security.py.
+  it("matches the shared test vectors", async () => {
     expect(await signRequest("test-secret", input)).toBe(
-      "811f757b0a553b408a4ed9407699e988ad7e374d0af05b8b53c28743d25722a1",
+      "43bd33b80d3ee48ee6d111b873803794b3df3d22fbe015f9dd2fa5c1b1c66a7e",
+    );
+    const detect = { ...input, path: "/v1/detect", optionsSha256: "cd".repeat(32) };
+    expect(await signRequest("test-secret", detect)).toBe(
+      "bf6d42fb22576c39c6d7ec3570bae717c15eff3055a42bb816cf2f4f8d3e9ab2",
     );
   });
 });

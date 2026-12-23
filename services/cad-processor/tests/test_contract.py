@@ -5,8 +5,10 @@ import json
 import pytest
 from jsonschema import Draft202012Validator
 
+from app.detection.detect import detect
 from app.errors import ErrorCode
 from app.pipeline import parse_drawing, summarize
+from app.schemas.model import DetectionOptions
 from tests.conftest import REPO, SAMPLES
 
 SHARED = REPO / "packages" / "shared"
@@ -42,6 +44,27 @@ def test_samples_cover_the_common_entity_types():
         "insert",
         "dimension",
     }
+
+
+@pytest.mark.parametrize("sample", ["apartment", "messy"])
+def test_detection_matches_the_shared_schema(sample):
+    drawing = parse_drawing(SAMPLES / f"{sample}.dxf")
+    # Unnamed layers, so that questions are part of the answer as well.
+    drawing = drawing.model_copy(
+        update={
+            "layers": [layer.model_copy(update={"category_hint": None}) for layer in drawing.layers]
+        }
+    )
+    options = DetectionOptions(unit=drawing.units.value or "mm")
+    assert list(validator("detection-options.schema.json").iter_errors(dumped(options))) == []
+    result = dumped(detect(drawing, options))
+    errors = validator("detection-result.schema.json").iter_errors(result)
+    assert [error.message for error in errors] == []
+    assert list(validator("building-model.schema.json").iter_errors(result["model"])) == []
+
+
+def dumped(model) -> dict:
+    return json.loads(model.model_dump_json())
 
 
 def test_error_codes_exist_in_the_shared_definition():

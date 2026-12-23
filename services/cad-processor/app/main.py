@@ -6,6 +6,7 @@ import hashlib
 import logging
 import shutil
 import tempfile
+from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from pathlib import Path
 from typing import Annotated
@@ -16,8 +17,8 @@ from starlette.background import BackgroundTask
 
 from app.config import Settings, get_settings
 from app.errors import ProcessingError
-from app.runner import run_parse
-from app.security import verify
+from app.runner import run_detect, run_parse, run_resolve
+from app.security import SignedBody, verify
 
 logger = logging.getLogger("cad_processor")
 
@@ -50,42 +51,95 @@ async def health() -> dict[str, str]:
     return {"status": "ok"}
 
 
+Config = Annotated[Settings, Depends(get_settings)]
+
+
 @app.post("/v1/parse")
-async def parse(
-    request: Request, settings: Annotated[Settings, Depends(get_settings)]
-) -> FileResponse:
+async def parse(request: Request, settings: Config) -> FileResponse:
+    async with _workspace(request, settings) as (workdir, signed):
+        source, target = workdir / "source.dxf", workdir / "ir.json"
+        await _receive(request, signed, source, settings.max_upload_bytes)
+        summary = await run_parse(source, target, settings)
+        digest = await asyncio.to_thread(_sha256, target)
+    encoded = base64.urlsafe_b64encode(summary.model_dump_json().encode()).decode()
+    # With the hash, the caller can store the answer and send it back later without reading it.
+    return _answer(target, {"X-Drawing-Summary": encoded, "X-Content-Sha256": digest})
+
+
+@app.post("/v1/detect")
+async def detect(request: Request, settings: Config) -> FileResponse:
+    """The body holds the options and then the drawing, so that the drawing can be streamed."""
+    async with _workspace(request, settings) as (workdir, signed):
+        source, target = workdir / "ir.json", workdir / "detection.json"
+        options = workdir / "options.json"
+        if not 0 < signed.options_length <= settings.max_options_bytes:
+            raise ProcessingError("bad_request", "The detection options are missing or too long.")
+        await _receive(request, signed, source, settings.max_ir_bytes, options)
+        await run_detect(source, options, target, settings)
+    return _answer(target)
+
+
+@app.post("/v1/resolve")
+async def resolve(request: Request, settings: Config) -> FileResponse:
+    async with _workspace(request, settings) as (workdir, signed):
+        source, target = workdir / "model.json", workdir / "resolution.json"
+        await _receive(request, signed, source, settings.max_model_bytes)
+        await run_resolve(source, target, settings)
+    return _answer(target)
+
+
+@asynccontextmanager
+async def _workspace(
+    request: Request, settings: Settings
+) -> AsyncIterator[tuple[Path, SignedBody]]:
+    """Checks the signature, waits for no one, and offers a folder that is gone after a failure."""
     # Checked before the body is read, so unauthenticated callers cannot make us do work.
-    expected_sha256 = verify(
+    signed = verify(
         settings.secret.get_secret_value(), request.headers, request.method, request.url.path
     )
     slots: asyncio.Semaphore = request.app.state.slots
     if slots.locked():
         raise ProcessingError("processor_busy", "All processing slots are in use.")
-
     async with slots:
         workdir = Path(tempfile.mkdtemp(prefix="cad-"))
         try:
-            source, target = workdir / "source.dxf", workdir / "ir.json"
-            await _receive(request, source, settings.max_upload_bytes, expected_sha256)
-            summary = await run_parse(source, target, settings)
+            yield workdir, signed
         except BaseException:
             shutil.rmtree(workdir, ignore_errors=True)
             raise
 
-    encoded = base64.urlsafe_b64encode(summary.model_dump_json().encode()).decode()
+
+def _answer(target: Path, headers: dict[str, str] | None = None) -> FileResponse:
     return FileResponse(
         target,
         media_type="application/json",
-        headers={"X-Drawing-Summary": encoded},
-        background=BackgroundTask(shutil.rmtree, workdir, ignore_errors=True),
+        headers=headers,
+        background=BackgroundTask(shutil.rmtree, target.parent, ignore_errors=True),
     )
 
 
-async def _receive(request: Request, target: Path, limit: int, expected_sha256: str) -> None:
+def _sha256(path: Path) -> str:
+    with path.open("rb") as file:
+        return hashlib.file_digest(file, "sha256").hexdigest()
+
+
+async def _receive(
+    request: Request, signed: SignedBody, target: Path, limit: int, options: Path | None = None
+) -> None:
+    """Writes the body to disk and compares it with what was signed.
+
+    The hash of the document does not include the options, which come first and have their own.
+    """
+    expected = signed.options_length if options else 0
+    head = bytearray()
     digest = hashlib.sha256()
     size = 0
     with target.open("wb") as file:
         async for chunk in request.stream():
+            if len(head) < expected:
+                missing = expected - len(head)
+                head += chunk[:missing]
+                chunk = chunk[missing:]
             size += len(chunk)
             if size > limit:
                 raise ProcessingError(
@@ -93,5 +147,9 @@ async def _receive(request: Request, target: Path, limit: int, expected_sha256: 
                 )
             digest.update(chunk)
             file.write(chunk)
-    if digest.hexdigest() != expected_sha256:
+    damaged = digest.hexdigest() != signed.content_sha256
+    if options:
+        damaged = damaged or hashlib.sha256(head).hexdigest() != signed.options_sha256
+        options.write_bytes(head)
+    if damaged:
         raise ProcessingError("integrity_mismatch", "The file was damaged in transit.")

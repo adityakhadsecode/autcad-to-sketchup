@@ -1,4 +1,4 @@
-"""Guesses what a layer holds from its name.
+"""Guesses what a layer or block holds from its name.
 
 Covers the AIA/NCS short codes (A-WALL-FULL) and plain names in the languages that the drawings
 are most likely to use. The result is a hint: a name that points to several things gives none.
@@ -48,32 +48,61 @@ _VOCABULARY: dict[LayerCategory, str] = {
 # These describe how something is drawn, so they win: A-WALL-PATT holds hatches, not walls.
 _REPRESENTATION: tuple[LayerCategory, ...] = ("sheet", "dimension", "hatch", "text")
 
-_BY_WORD = {word: category for category, words in _VOCABULARY.items() for word in words.split()}
-_LONG_WORDS = sorted((word for word in _BY_WORD if len(word) >= 4), key=len, reverse=True)
+# Blocks are named after single objects, which hardly ever happens with layers.
+_OBJECTS: dict[LayerCategory, str] = {
+    "door": "flush bifold hinged",
+    "window": "casement mullion",
+    "furniture": "bed beds sofa sofas chair chairs table tables desk desks wardrobe closet cabinet "
+    "shelf shelves armchair couch cama silla mesa armario lit chaise bett stuhl tisch schrank "
+    "sedia tavolo letto cadeira",
+    "fixture": "wc sink sinks basin basins lavatory bath bathtub tub shower bidet urinal faucet "
+    "fridge refrigerator stove oven cooktop washer dishwasher counter lavabo inodoro ducha banera "
+    "evier douche baignoire waschbecken dusche badewanne spule herd vasca doccia",
+    "site": "car cars plant plants shrub bush",
+    "text": "north arrow bubble section elevation callout revision",
+}
+
+
+def _index(*vocabularies: dict[LayerCategory, str]) -> tuple[dict[str, LayerCategory], list[str]]:
+    by_word = {
+        word: category
+        for vocabulary in vocabularies
+        for category, words in vocabulary.items()
+        for word in words.split()
+    }
+    return by_word, sorted((word for word in by_word if len(word) >= 4), key=len, reverse=True)
+
+
+_LAYER_INDEX = _index(_VOCABULARY)
+_BLOCK_INDEX = _index(_VOCABULARY, _OBJECTS)
 _GENERIC = frozenset({"area", "areas", "zone", "zones", "scale", "masse", "frame", "cote"})
 
 
+def without_accents(text: str) -> str:
+    plain = unicodedata.normalize("NFKD", text)
+    return "".join(char for char in plain if not unicodedata.combining(char)).replace("ß", "ss")
+
+
 def _tokens(name: str) -> list[str]:
-    plain = unicodedata.normalize("NFKD", name)
-    plain = "".join(char for char in plain if not unicodedata.combining(char)).replace("ß", "ss")
+    plain = without_accents(name)
     # An xref layer is named "file|layer"; the file name says nothing about the layer.
     plain = plain.rsplit("|", 1)[-1]
     plain = re.sub(r"(?<=[a-z])(?=[A-Z])", " ", plain)
     return re.findall(r"[a-z]+", plain.lower())
 
 
-def _match(token: str) -> tuple[LayerCategory, str] | None:
-    if token in _BY_WORD:
-        return _BY_WORD[token], token
-    for word in _LONG_WORDS:
+def _match(token: str, index: tuple[dict[str, LayerCategory], list[str]]):
+    by_word, long_words = index
+    if token in by_word:
+        return by_word[token], token
+    for word in long_words:
         if word not in _GENERIC and (token.startswith(word) or token.endswith(word)):
-            return _BY_WORD[word], word
+            return by_word[word], word
     return None
 
 
-def classify_layer_name(name: str) -> tuple[LayerCategory | None, list[str]]:
-    """Returns the hint and the words behind it. No hint with words means the name is ambiguous."""
-    matches = [match for token in _tokens(name) if (match := _match(token))]
+def _classify(name: str, index) -> tuple[LayerCategory | None, list[str]]:
+    matches = [match for token in _tokens(name) if (match := _match(token, index))]
     evidence = list(dict.fromkeys(word for _, word in matches))
     categories = list(dict.fromkeys(category for category, _ in matches))
     for category in _REPRESENTATION:
@@ -82,3 +111,12 @@ def classify_layer_name(name: str) -> tuple[LayerCategory | None, list[str]]:
     if len(categories) == 1:
         return categories[0], evidence
     return None, evidence
+
+
+def classify_layer_name(name: str) -> tuple[LayerCategory | None, list[str]]:
+    """Returns the hint and the words behind it. No hint with words means the name is ambiguous."""
+    return _classify(name, _LAYER_INDEX)
+
+
+def classify_block_name(name: str) -> LayerCategory | None:
+    return _classify(name, _BLOCK_INDEX)[0]

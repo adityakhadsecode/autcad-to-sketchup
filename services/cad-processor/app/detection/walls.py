@@ -1,0 +1,555 @@
+"""Turns strips into walls that meet, with doors and windows in them.
+
+Strips in line with each other are one wall when what lies between them is explained: another wall
+that crosses, a column, a door, a window, or a gap between two wall ends. Then wall ends are moved
+to the centre line of the wall they touch, so that walls share the points where they meet.
+"""
+
+import itertools
+import math
+from collections import defaultdict
+from collections.abc import Sequence
+from dataclasses import dataclass, field
+
+import numpy as np
+import shapely
+from shapely import LineString, Point, Polygon, STRtree
+
+from app.detection.linework import Segment, Vec
+from app.detection.marks import Mark
+from app.detection.settings import DetectionSettings
+from app.detection.strips import SAME_WALL_MM, Frame, Interval, Strip, subtract, union
+
+
+@dataclass
+class FoundOpening:
+    kind: str  # door, window, opening
+    low: float
+    high: float
+    confidence: float
+    evidence: list[str]
+    entity_ids: list[str]
+    swing: tuple[str, str] | None = None  # hinge, side
+    by_ai: bool = False
+
+
+@dataclass
+class FoundWall:
+    frame: Frame
+    rho: float
+    thickness: float
+    low: float
+    high: float
+    strips: list[Strip]
+    openings: list[FoundOpening] = field(default_factory=list)
+    #: End points on the centre line, set when the ends are joined.
+    start: Vec = (0.0, 0.0)
+    end: Vec = (0.0, 0.0)
+    joined: list[bool] = field(default_factory=lambda: [False, False])
+    #: Something else ends on this wall.
+    hosts: int = 0
+
+    @property
+    def length(self) -> float:
+        return self.high - self.low
+
+    def quad(self, extend: float = 0.0) -> Polygon:
+        half = max(self.thickness / 2.0, 1.0)
+        low, high = self.low - extend, self.high + extend
+        corners = ((low, -half), (high, -half), (high, half), (low, half))
+        return Polygon([self.frame.point(s, self.rho + offset) for s, offset in corners])
+
+
+class WallBuilder:
+    def __init__(
+        self,
+        strips: Sequence[Strip],
+        columns: Sequence[Polygon],
+        marks: list[Mark],
+        segments: Sequence[Segment],
+        settings: DetectionSettings,
+    ) -> None:
+        self._strips = list(strips)
+        self._columns = list(columns)
+        self._column_tree = STRtree(self._columns) if columns else None
+        self._marks = marks
+        self._settings = settings
+        self._quads = [strip.quad() for strip in self._strips]
+        self._strip_tree = STRtree(self._quads) if self._quads else None
+        self._segments = [
+            item for item in segments if item.item.role in (None, "wall", "door", "window")
+        ]
+        lines = [(item.start, item.end) for item in self._segments]
+        self._segment_tree = STRtree(shapely.linestrings(np.array(lines))) if lines else None
+        self._mark_boxes = [_box(mark) for mark in marks]
+        self._mark_tree = STRtree(self._mark_boxes) if marks else None
+
+    def build(self) -> list[FoundWall]:
+        walls: list[FoundWall] = []
+        for run in self._runs():
+            walls += self._connect(run)
+        for wall in walls:
+            self._extend(wall)
+        self._place_remaining(walls)
+        _join_ends(walls, self._columns)
+        return walls
+
+    # --- Strips in line ---
+
+    def _runs(self) -> list[list[Strip]]:
+        """Strips with the same direction, centre line and thickness, in order."""
+        by_frame: dict[int, list[Strip]] = defaultdict(list)
+        for strip in self._strips:
+            by_frame[id(strip.frame)].append(strip)
+        result = []
+        for strips in by_frame.values():
+            groups: list[list[Strip]] = []
+            for strip in sorted(strips, key=lambda item: (item.rho, item.low)):
+                for group in reversed(groups):
+                    first = group[0]
+                    if strip.rho - first.rho > 2.0 * SAME_WALL_MM:
+                        group = None
+                        break
+                    if (
+                        abs(strip.rho - first.rho) <= SAME_WALL_MM
+                        and abs(strip.thickness - first.thickness) <= SAME_WALL_MM
+                    ):
+                        group.append(strip)
+                        break
+                else:
+                    group = None
+                if group is None:
+                    groups.append([strip])
+            result += [sorted(group, key=lambda item: item.low) for group in groups]
+        return result
+
+    def _connect(self, run: list[Strip]) -> list[FoundWall]:
+        walls: list[FoundWall] = []
+        for strip in run:
+            current = walls[-1] if walls else None
+            if current is not None:
+                openings = self._bridge(current, current.high, strip.low)
+                if openings is not None:
+                    current.openings += openings
+                    current.high = max(current.high, strip.high)
+                    current.strips.append(strip)
+                    continue
+            walls.append(
+                FoundWall(strip.frame, strip.rho, strip.thickness, strip.low, strip.high, [strip])
+            )
+        for wall in walls:
+            whole = sum(strip.length for strip in wall.strips)
+            wall.rho = sum(strip.rho * strip.length for strip in wall.strips) / whole
+            wall.thickness = sum(strip.thickness * strip.length for strip in wall.strips) / whole
+        return walls
+
+    def _bridge(self, wall: FoundWall, low: float, high: float) -> list[FoundOpening] | None:
+        """What fills the gap between two strips in line, or None when they are separate walls."""
+        settings = self._settings
+        if high - low <= 4.0 * settings.snap:
+            return []
+        if high - low > settings.max_opening + settings.max_wall_thickness:
+            return None
+        covered = self._covered(wall, low, high)
+        openings = []
+        for a, b in subtract((low, high), covered):
+            if b - a < settings.min_opening:
+                continue
+            opening = self._opening_at(wall, a, b)
+            if opening is None:
+                # Both sides must be wall ends. Between two crossing walls lies a room or corridor.
+                free = a == low and b == high
+                if not free or b - a > settings.max_plain_opening:
+                    return None
+                evidence = ["Gap between two wall ends"]
+                opening = FoundOpening("opening", a, b, 0.6, evidence, [])
+            openings.append(opening)
+        return openings
+
+    def _covered(self, wall: FoundWall, low: float, high: float) -> list[Interval]:
+        """Parts of the centre line that lie in other walls or in columns."""
+        line = LineString([wall.frame.point(low, wall.rho), wall.frame.point(high, wall.rho)])
+        shapes = []
+        if self._column_tree is not None:
+            hits = self._column_tree.query(line, predicate="intersects").tolist()
+            shapes += [self._columns[index] for index in hits]
+        if self._strip_tree is not None:
+            # The other wall ends at the face of this one; what matters is the centre line.
+            reach = wall.thickness / 2.0 + self._settings.snap
+            area = line.buffer(reach)
+            for index in self._strip_tree.query(area, predicate="intersects").tolist():
+                other = self._strips[index]
+                if abs(other.frame.ux * wall.frame.uy - other.frame.uy * wall.frame.ux) >= 0.1:
+                    shapes.append(other.quad(extend=reach, widen=self._settings.snap / 2.0))
+        intervals = []
+        for shape in shapes:
+            shared = shape.intersection(line)
+            if shared.length > 0:
+                ends = [wall.frame.project(point)[0] for point in shared.coords]
+                intervals.append((min(ends), max(ends)))
+        return union(intervals)
+
+    # --- Openings ---
+
+    def _opening_at(self, wall: FoundWall, low: float, high: float) -> FoundOpening | None:
+        """The door or window that fills a gap."""
+        width = high - low
+        swings, others = [], []
+        for mark in self._near(wall, low, high):
+            interval = self._interval(mark, wall, single_line=True)
+            if interval is None or interval[1] - interval[0] > 1.6 * width + 100.0:
+                continue
+            a, b = max(low, interval[0]), min(high, interval[1])
+            if b - a <= 0.0:
+                continue
+            (swings if mark.swing else others).append((mark, a, b))
+        leaves = _matching_leaves(swings, width)
+        if leaves:
+            return self._door(wall, low, high, leaves, 0.95)
+        named = [entry for entry in others if entry[0].kind != "unknown"]
+        for kind in ("window", "door"):
+            same = [entry for entry in named if entry[0].kind == kind]
+            if same and _covers_most([(a, b) for _, a, b in same], width):
+                return _opening(kind, low, high, 0.9, [mark for mark, _, _ in same])
+        unknown = [entry for entry in others if entry[0].kind == "unknown"]
+        unknown = [(mark, a, b) for mark, a, b in unknown if b - a >= 0.85 * width]
+        if unknown:
+            found = _opening("window", low, high, 0.6, [mark for mark, _, _ in unknown])
+            found.evidence.append("It fills the gap in the wall like a window")
+            return found
+        panes = self._panes(wall, low, high)
+        if panes:
+            evidence = ["Lines along the gap in the wall, as windows are drawn"]
+            return FoundOpening("window", low, high, 0.65, evidence, panes)
+        leaves = self._panes(wall, low, high, least=0.3)
+        if leaves:
+            evidence = ["Short lines along the gap in the wall, as sliding doors are drawn"]
+            return FoundOpening("door", low, high, 0.6, evidence, leaves)
+        return None
+
+    def _near(self, wall: FoundWall, low: float, high: float) -> list[Mark]:
+        if self._mark_tree is None:
+            return []
+        a, b = wall.frame.point(low, wall.rho), wall.frame.point(high, wall.rho)
+        half = wall.thickness / 2.0 or self._settings.max_wall_thickness / 2.0
+        area = LineString([a, b]).buffer(half + 150.0)
+        return [
+            self._marks[index]
+            for index in self._mark_tree.query(area, predicate="intersects").tolist()
+        ]
+
+    def _interval(self, mark: Mark, wall: FoundWall, single_line: bool = False) -> Interval | None:
+        """The part of a wall that a mark takes up, if it belongs in this wall."""
+        half = wall.thickness / 2.0
+        if single_line and not wall.thickness:
+            # The door may be drawn at the face of a wall that is only drawn as one line.
+            half = self._settings.max_wall_thickness / 2.0
+        if mark.swing:
+            closed = _closed_end(mark, wall)
+            if closed is None:
+                return None
+            hinge = wall.frame.project(mark.swing.hinge)
+            if abs(hinge[1] - wall.rho) > half + 120.0:
+                return None
+            return min(hinge[0], closed[0]), max(hinge[0], closed[0])
+        places = [wall.frame.project(point) for point in mark.points]
+        across = [rho - wall.rho for _, rho in places]
+        middle = (min(across) + max(across)) / 2.0
+        if abs(middle) > half + 30.0 or max(across) - min(across) > wall.thickness + 400.0:
+            return None
+        return min(s for s, _ in places), max(s for s, _ in places)
+
+    def _door(
+        self, wall: FoundWall, low: float, high: float, marks: list[Mark], confidence: float
+    ) -> FoundOpening:
+        opening = _opening("door", low, high, confidence, marks)
+        hinges = set()
+        for mark in marks:
+            assert mark.swing
+            closed = _closed_end(mark, wall)
+            hinge = wall.frame.project(mark.swing.hinge)
+            assert closed
+            hinges.add("start" if hinge[0] < closed[0] else "end")
+            far = max((wall.frame.project(end)[1] - hinge[1] for end in mark.swing.ends), key=abs)
+            side = "left" if far > 0 else "right"
+            opening.swing = ("both" if len(hinges) == 2 else hinges.copy().pop(), side)
+        return opening
+
+    def _panes(self, wall: FoundWall, low: float, high: float, least: float = 0.85) -> list[str]:
+        """Lines along a gap inside the wall, each at least a certain share of its width."""
+        if self._segment_tree is None:
+            return []
+        a, b = wall.frame.point(low, wall.rho), wall.frame.point(high, wall.rho)
+        area = LineString([a, b]).buffer(wall.thickness / 2.0 + 5.0, cap_style="flat")
+        ids = []
+        parts = []
+        for index in self._segment_tree.query(area, predicate="intersects").tolist():
+            segment = self._segments[index]
+            (s0, rho0), (s1, rho1) = (
+                wall.frame.project(segment.start),
+                wall.frame.project(segment.end),
+            )
+            a, b = max(low, min(s0, s1)), min(high, max(s0, s1))
+            if min(s0, s1) < low - 150.0 or max(s0, s1) > high + 150.0:
+                continue
+            if abs(rho1 - rho0) <= 5.0 and b - a >= least * (high - low):
+                ids.append(segment.item.id)
+                parts.append((a, b))
+        full = sum(b - a for a, b in union(parts)) >= 0.85 * (high - low)
+        return list(dict.fromkeys(ids)) if full else []
+
+    def _extend(self, wall: FoundWall) -> None:
+        """Adds a door or window that lies between the end of a wall and whatever comes next."""
+        for forward in (True, False):
+            end = wall.high if forward else wall.low
+            limit = self._settings.max_opening
+            low, high = (end, end + limit) if forward else (end - limit, end)
+            best: tuple[float, list[Mark]] | None = None
+            group: dict[int, list[Mark]] = defaultdict(list)
+            for mark in self._near(wall, low, high):
+                interval = self._interval(mark, wall)
+                if mark.used or interval is None or mark.kind == "unknown":
+                    continue
+                near, far = interval if forward else (interval[1], interval[0])
+                sign = 1.0 if forward else -1.0
+                if abs(near - end) <= 100.0 and sign * (far - end) >= self._settings.min_opening:
+                    group[round(far / 100.0)].append(mark)
+                    if best is None or sign * (far - best[0]) > 0:
+                        best = (far, group[round(far / 100.0)])
+            if best is None:
+                continue
+            far, marks = best
+            a, b = (end, far) if forward else (far, end)
+            if any(b > low and a < high for low, high in self._covered(wall, a, b)):
+                # Stop at the wall that comes next.
+                free = subtract((a, b), self._covered(wall, a, b))
+                if not free:
+                    continue
+                a, b = free[0] if forward else free[-1]
+                if b - a < self._settings.min_opening:
+                    continue
+            swings = [mark for mark in marks if mark.swing]
+            opening = (
+                self._door(wall, a, b, swings, 0.8)
+                if swings
+                else _opening(marks[0].kind, a, b, 0.75, marks)
+            )
+            wall.openings.append(opening)
+            if forward:
+                wall.high = b
+            else:
+                wall.low = a
+
+    def _place_remaining(self, walls: list[FoundWall]) -> None:
+        """Doors and windows drawn over a wall whose lines run through."""
+        if not walls:
+            return
+        tree = STRtree([wall.quad(extend=100.0) for wall in walls])
+        placed: dict[tuple[int, int], tuple[Mark, Interval]] = {}
+        for mark, box in zip(self._marks, self._mark_boxes, strict=True):
+            if mark.used or mark.kind == "unknown":
+                continue
+            best = None
+            for index in tree.query(box.buffer(150.0), predicate="intersects").tolist():
+                wall = walls[index]
+                interval = self._interval(mark, wall)
+                if interval is None:
+                    continue
+                width = interval[1] - interval[0]
+                inside = min(interval[1], wall.high) - max(interval[0], wall.low)
+                if width < self._settings.min_opening or inside < 0.9 * width:
+                    continue
+                distance = abs(_middle_rho(mark, wall) - wall.rho)
+                if best is None or distance < best[0]:
+                    best = (distance, index, interval)
+            if best is None:
+                continue
+            _, index, (low, high) = best
+            wall = walls[index]
+            twin = next(
+                (o for o in wall.openings if min(high, o.high) - max(low, o.low) > 50.0), None
+            )
+            if twin is not None:
+                if mark.swing and placed.get((index, id(twin))) and twin.swing:
+                    # The second leaf of a double door.
+                    merged = self._door(
+                        wall,
+                        min(low, twin.low),
+                        max(high, twin.high),
+                        [placed[(index, id(twin))][0], mark],
+                        twin.confidence,
+                    )
+                    wall.openings[wall.openings.index(twin)] = merged
+                mark.used = True
+                continue
+            if mark.swing:
+                neighbour = self._other_leaf(mark, wall, low, high)
+                if neighbour is not None:
+                    other = self._interval(neighbour, wall)
+                    assert other
+                    low, high = min(low, other[0]), max(high, other[1])
+                    opening = self._door(wall, low, high, [mark, neighbour], 0.8)
+                else:
+                    opening = self._door(wall, low, high, [mark], 0.8)
+            else:
+                opening = _opening(mark.kind, low, high, 0.8, [mark])
+            opening.low, opening.high = max(low, wall.low), min(high, wall.high)
+            opening.evidence.append("The wall lines run through")
+            wall.openings.append(opening)
+            placed[(index, id(opening))] = (mark, (low, high))
+
+    def _other_leaf(self, mark: Mark, wall: FoundWall, low: float, high: float) -> Mark | None:
+        """The second leaf of a double door: its arc ends where this one ends."""
+        for other in self._near(wall, low, high):
+            if other is mark or other.used or not other.swing:
+                continue
+            interval = self._interval(other, wall)
+            closed, own = _closed_end(other, wall), _closed_end(mark, wall)
+            if interval and closed and own and abs(closed[0] - own[0]) <= 60.0:
+                apart = min(interval[1], high) - max(interval[0], low)
+                if apart <= 60.0:
+                    return other
+        return None
+
+
+def _box(mark: Mark) -> Polygon:
+    points = list(mark.points)
+    if mark.swing:
+        points.append(mark.swing.hinge)
+    xs, ys = zip(*points, strict=True)
+    return shapely.box(min(xs) - 1.0, min(ys) - 1.0, max(xs) + 1.0, max(ys) + 1.0)
+
+
+def _middle_rho(mark: Mark, wall: FoundWall) -> float:
+    if mark.swing:
+        return wall.frame.project(mark.swing.hinge)[1]
+    across = [wall.frame.project(point)[1] for point in mark.points]
+    return (min(across) + max(across)) / 2.0
+
+
+def _closed_end(mark: Mark, wall: FoundWall) -> tuple[float, float] | None:
+    """The end of the swing on the wall. The leaf stands there when the door is closed."""
+    assert mark.swing
+    hinge = wall.frame.project(mark.swing.hinge)
+    ends = [wall.frame.project(end) for end in mark.swing.ends]
+    if mark.swing.open_end is None:
+        ends.sort(key=lambda end: abs(end[1] - hinge[1]))
+        closed, opened = ends
+    else:
+        closed, opened = ends[1 - mark.swing.open_end], ends[mark.swing.open_end]
+    if abs(closed[1] - hinge[1]) > 0.25 * mark.swing.radius:
+        return None
+    if abs(opened[1] - hinge[1]) < 0.3 * mark.swing.radius:
+        return None
+    return closed
+
+
+def _matching_leaves(swings: list[tuple[Mark, float, float]], width: float) -> list[Mark]:
+    """One leaf as wide as the gap, or two that fill it from both sides."""
+    single = [
+        (abs((b - a) - width), number)
+        for number, (_, a, b) in enumerate(swings)
+        if b - a >= 0.8 * width
+    ]
+    if single:
+        return [swings[min(single)[1]][0]]
+    for (first, a, b), (second, c, d) in itertools.combinations(swings, 2):
+        if min(b, d) - max(a, c) <= 0.1 * width and _covers_most([(a, b), (c, d)], width):
+            return [first, second]
+    if swings and _covers_most([(a, b) for _, a, b in swings], width):
+        return [max(swings, key=lambda entry: entry[2] - entry[1])[0]]
+    return []
+
+
+def _covers_most(intervals: list[Interval], width: float) -> bool:
+    return sum(b - a for a, b in union(intervals)) >= 0.6 * width
+
+
+def _opening(kind: str, low: float, high: float, confidence: float, marks: list[Mark]):
+    for mark in marks:
+        mark.used = True
+    return FoundOpening(
+        kind,
+        low,
+        high,
+        confidence,
+        list(dict.fromkeys(mark.label for mark in marks)),
+        list(dict.fromkeys(source for mark in marks for source in mark.entity_ids)),
+        by_ai=any(mark.by_ai for mark in marks),
+    )
+
+
+# --- Joints ---
+
+
+def _join_ends(walls: list[FoundWall], columns: Sequence[Polygon]) -> None:
+    """Moves wall ends to the point where the centre lines cross."""
+    slack = 40.0
+    for wall in walls:
+        wall.start = wall.frame.point(wall.low, wall.rho)
+        wall.end = wall.frame.point(wall.high, wall.rho)
+    if not walls:
+        return
+    quads = [wall.quad(extend=slack) for wall in walls]
+    tree = STRtree(quads)
+    posts = STRtree(columns) if columns else None
+    targets: dict[tuple[int, int], Vec] = {}
+    for index, wall in enumerate(walls):
+        for side, (s, point) in enumerate(((wall.low, wall.start), (wall.high, wall.end))):
+            sign = -1.0 if side == 0 else 1.0
+            half = wall.thickness / 2.0
+            tip = LineString(
+                [wall.frame.point(s, wall.rho - half), wall.frame.point(s, wall.rho + half)]
+            )
+            best = None
+            for other_index in tree.query(tip.buffer(slack), predicate="intersects").tolist():
+                other = walls[other_index]
+                sine = abs(wall.frame.ux * other.frame.uy - wall.frame.uy * other.frame.ux)
+                if other_index == index or sine < 0.08:
+                    continue
+                crossing = _crossing(min(index, other_index), max(index, other_index), walls)
+                cosine = math.sqrt(max(0.0, 1.0 - sine * sine))
+                reach = (other.thickness / 2.0 + cosine * half) / sine + slack
+                on_other = (half + cosine * other.thickness / 2.0) / sine + slack
+                beyond = sign * (wall.frame.project(crossing)[0] - s)
+                along = other.frame.project(crossing)[0]
+                if abs(beyond) > reach:
+                    continue
+                if not other.low - on_other <= along <= other.high + on_other:
+                    continue
+                if best is None or abs(beyond) < best[0]:
+                    best = (abs(beyond), crossing, other_index)
+            if best is not None:
+                targets[(index, side)] = best[1]
+                wall.joined[side] = True
+                walls[best[2]].hosts += 1
+                continue
+            near = (
+                posts.query(Point(point), predicate="dwithin", distance=slack).tolist()
+                if posts is not None
+                else []
+            )
+            if near:
+                post = columns[min(near)]
+                # Into the column, so that no crack is left between them.
+                center = post.centroid
+                inside = wall.frame.project((center.x, center.y))[0]
+                if sign * (inside - s) > 0.0:
+                    targets[(index, side)] = wall.frame.point(inside, wall.rho)
+                wall.joined[side] = True
+    for (index, side), point in targets.items():
+        if side == 0:
+            walls[index].start = point
+            walls[index].low = walls[index].frame.project(point)[0]
+        else:
+            walls[index].end = point
+            walls[index].high = walls[index].frame.project(point)[0]
+
+
+def _crossing(first: int, second: int, walls: list[FoundWall]) -> Vec:
+    """Always computed in the same order, so both walls get exactly the same point."""
+    a, b = walls[first], walls[second]
+    p, q = a.frame.point(0.0, a.rho), b.frame.point(0.0, b.rho)
+    turn = a.frame.ux * b.frame.uy - a.frame.uy * b.frame.ux
+    along = ((q[0] - p[0]) * b.frame.uy - (q[1] - p[1]) * b.frame.ux) / turn
+    return p[0] + along * a.frame.ux, p[1] + along * a.frame.uy

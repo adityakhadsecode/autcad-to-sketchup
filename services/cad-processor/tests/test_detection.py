@@ -1,0 +1,296 @@
+"""From lines to walls, openings and rooms: hand-made cases, then a sample of the evaluation."""
+
+import math
+
+import pytest
+from ezdxf.document import Drawing
+
+from app.detection.detect import detect
+from app.schemas import model as m
+from evaluation.__main__ import STYLES, run
+from evaluation.score import Score
+
+
+def line(doc: Drawing, start, end, layer="A-WALL") -> None:
+    doc.modelspace().add_line(start, end, dxfattribs={"layer": layer})
+
+
+def box(doc: Drawing, left, bottom, right, top, layer="A-WALL", hatch=False) -> None:
+    points = [(left, bottom), (right, bottom), (right, top), (left, top)]
+    if hatch:
+        area = doc.modelspace().add_hatch(dxfattribs={"layer": layer})
+        area.paths.add_polyline_path(points, is_closed=True)
+        return
+    doc.modelspace().add_lwpolyline(points, close=True, dxfattribs={"layer": layer})
+
+
+def swing(doc: Drawing, hinge, radius, start, end, layer="A-DOOR") -> None:
+    """A door leaf at the start angle, with an arc that ends on the wall."""
+    doc.modelspace().add_arc(hinge, radius, start, end, dxfattribs={"layer": layer})
+
+
+@pytest.fixture
+def house(new_doc):
+    """A room of 4 × 3 m inside walls of 200 mm, with a door in the lower wall."""
+
+    def build(units=4, factor=1.0, layer="A-WALL") -> Drawing:
+        doc = new_doc(units)
+
+        def at(*values):
+            return tuple(value * factor for value in values)
+
+        box(doc, *at(0, 0, 4000, 3000), layer)
+        for start, end in (
+            ((-200, -200), (1000, -200)),
+            ((1900, -200), (4200, -200)),
+            ((4200, -200), (4200, 3200)),
+            ((4200, 3200), (-200, 3200)),
+            ((-200, 3200), (-200, -200)),
+        ):
+            line(doc, at(*start), at(*end), layer)
+        # Cut the inner outline where the door is.
+        doc.modelspace().query("LWPOLYLINE").first.dxf.layer = "Defpoints"
+        for start, end in (
+            ((0, 0), (1000, 0)),
+            ((1900, 0), (4000, 0)),
+            ((4000, 0), (4000, 3000)),
+            ((4000, 3000), (0, 3000)),
+            ((0, 3000), (0, 0)),
+            ((1000, -200), (1000, 0)),
+            ((1900, -200), (1900, 0)),
+        ):
+            line(doc, at(*start), at(*end), layer)
+        swing(doc, at(1000, 0), 900 * factor, 0, 90)
+        line(doc, at(1000, 0), at(1000, 900), "A-DOOR")
+        text = doc.modelspace().add_text("BATH", height=150 * factor)
+        text.set_placement(at(1800, 1500))
+        return doc
+
+    return build
+
+
+def found(drawing, unit="mm", **options) -> m.DetectionResult:
+    return detect(drawing, m.DetectionOptions(unit=unit, **options))
+
+
+def issues(result: m.DetectionResult) -> list[str]:
+    return [item.code for item in [*result.report.issues, *result.resolution.issues]]
+
+
+# --- Walls ---
+
+
+def test_a_room_with_a_door(house, parse):
+    result = found(parse(house()))
+    walls = result.model.walls
+    assert len(walls) == 4
+    assert {round(wall.thickness, 6) for wall in walls} == {200.0}
+    corners = {
+        tuple(round(c, 6) for c in point) for wall in walls for point in (wall.start, wall.end)
+    }
+    assert corners == {(-100, -100), (4100, -100), (4100, 3100), (-100, 3100)}
+    assert issues(result) == []
+
+    [door] = result.model.openings
+    lower = next(wall for wall in walls if wall.id == door.wall_id)
+    assert (door.kind, round(door.width, 6)) == ("door", 900.0)
+    forward = lower.start[0] < lower.end[0]
+    assert door.position == pytest.approx(1550 if forward else 2650)
+    assert door.swing == m.Swing(
+        hinge="start" if forward else "end", side="left" if forward else "right"
+    )
+
+    [room] = result.model.rooms
+    [space] = result.resolution.rooms
+    assert (room.name, space.room_id) == ("BATH", room.id)
+    assert space.area == pytest.approx(12_000_000)
+    assert {wall.exposure for wall in result.resolution.walls} == {"external"}
+
+
+@pytest.mark.parametrize(("units", "unit", "mm"), [(5, "cm", 10), (6, "m", 1000), (1, "in", 25.4)])
+def test_the_result_is_in_drawing_units(house, parse, units, unit, mm):
+    result = found(parse(house(units, 1.0 / mm)), unit)
+    assert {round(wall.thickness * mm, 3) for wall in result.model.walls} == {200.0}
+    assert result.model.openings[0].width * mm == pytest.approx(900.0)
+    assert result.model.unit == unit
+
+
+def test_far_from_the_origin_nothing_is_lost(house, parse):
+    doc = house()
+    for entity in doc.modelspace():
+        entity.translate(4_000_000_000, 5_000_000_000, 0)
+    walls = found(parse(doc)).model.walls
+    assert {round(wall.thickness, 3) for wall in walls} == {200.0}
+    assert min(wall.start[0] for wall in walls) == pytest.approx(3_999_999_900, abs=0.001)
+
+
+def test_no_height_is_ever_made_up(house, parse):
+    model = found(parse(house())).model
+    assert model.heights == m.Heights()
+    assert {item.height for item in [*model.walls, *model.openings]} == {None}
+    assert {item.sill for item in model.openings} == {None}
+
+
+def test_a_shaft_between_two_walls_is_not_a_wall(new_doc, parse):
+    doc = new_doc()
+    # Three walls of 100 mm with 300 mm between them.
+    for left in (0, 400, 800):
+        box(doc, left, 0, left + 100, 5000)
+    walls = found(parse(doc)).model.walls
+    assert sorted(round(wall.start[0]) for wall in walls) == [50, 450, 850]
+    assert {round(wall.thickness) for wall in walls} == {100}
+
+
+def test_layers_of_a_wall_are_one_wall(new_doc, parse):
+    doc = new_doc()
+    for x in (0, 15, 115, 215, 315, 330):
+        line(doc, (x, 0), (x, 6000))
+    [wall] = found(parse(doc)).model.walls
+    assert (round(wall.start[0]), round(wall.thickness)) == (165, 330)
+
+
+def test_crossing_walls_stay_whole(new_doc, parse):
+    doc = new_doc()
+    # Drawn as a cross with open corners.
+    for a, b in ((-3000, -100), (100, 3000)):
+        for offset in (-100, 100):
+            line(doc, (a, offset), (b, offset))
+            line(doc, (offset, a), (offset, b))
+    result = found(parse(doc))
+    assert len(result.model.walls) == 2
+    assert result.model.openings == []
+    assert {round(math.dist(wall.start, wall.end)) for wall in result.model.walls} == {6000}
+
+
+def test_a_corridor_is_not_an_opening(new_doc, parse):
+    doc = new_doc()
+    # Two walls that end at both sides of a corridor stay two walls.
+    for y in (0, 2000):
+        for offset in (0, 100):
+            line(doc, (-4000, y + offset), (6000, y + offset))
+    for x in (0, 100):
+        line(doc, (x, -3000), (x, 0))
+        line(doc, (x, 2100), (x, 5000))
+    result = found(parse(doc))
+    assert len(result.model.walls) == 4
+    assert result.model.openings == []
+
+
+def test_hatched_areas_without_outline_are_walls(new_doc, parse):
+    doc = new_doc()
+    box(doc, 0, 0, 5000, 300, hatch=True)
+    box(doc, 0, 300, 300, 4000, hatch=True)
+    walls = found(parse(doc)).model.walls
+    assert {round(wall.thickness) for wall in walls} == {300}
+    assert len(walls) == 2
+
+
+def test_single_lines_have_no_thickness(new_doc, parse):
+    doc = new_doc()
+    for start, end in (((0, 0), (5000, 0)), ((5000, 0), (5000, 4000)), ((5000, 4000), (0, 4000))):
+        line(doc, start, end)
+    line(doc, (0, 4000), (0, 0))
+    result = found(parse(doc))
+    assert [wall.thickness for wall in result.model.walls] == [None] * 4
+    assert "thickness_missing" in issues(result)
+    # Without a thickness the room reaches to the lines, give or take a millimetre.
+    assert result.resolution.rooms[0].area == pytest.approx(20_000_000, rel=0.002)
+
+
+def test_curved_walls_are_reported(new_doc, parse):
+    doc = new_doc()
+    for radius in (3000, 3200):
+        doc.modelspace().add_arc((0, 0), radius, 0, 90, dxfattribs={"layer": "A-WALL"})
+    result = found(parse(doc))
+    assert result.model.walls == []
+    [issue] = result.report.issues
+    assert issue.code == "curved_wall"
+    assert math.hypot(*issue.location) == pytest.approx(3000, rel=0.1)
+
+
+def test_a_door_away_from_any_wall_is_reported(house, parse):
+    doc = house()
+    swing(doc, (20_000, 0), 900, 0, 90)
+    line(doc, (20_000, 0), (20_000, 900), "A-DOOR")
+    result = found(parse(doc))
+    assert len(result.model.openings) == 1
+    [issue] = result.report.issues
+    assert (issue.code, issue.location) == ("door_without_wall", (20_000.0, 0.0))
+
+
+# --- Names ---
+
+
+def test_unknown_layers_are_guessed_and_asked_about(house, parse):
+    result = found(parse(house(layer="X-17")))
+    assert len(result.model.walls) == 4
+    assert result.report.guessed_wall_layers is True
+    assert result.report.wall_layers == ["X-17"]
+    assert max(wall.source.confidence for wall in result.model.walls) < 0.8
+    question = next(item for item in result.questions if item.name == "X-17")
+    assert (question.kind, question.contents) == ("layer", {"line": 12})
+    # The AI only sees names and counts.
+    assert "4000" not in result.questions[0].model_dump_json()
+
+
+def test_roles_come_from_the_user_then_the_name_then_the_ai(house, parse):
+    drawing = parse(house(layer="X-17"))
+    ai = m.Roles(layers={"X-17": "wall", "A-DOOR": "furniture"})
+    result = found(drawing, ai_roles=ai)
+    roles = {item.name: (item.role, item.origin) for item in result.report.roles}
+    assert roles["X-17"] == ("wall", "ai")
+    assert roles["A-DOOR"] == ("door", "name")
+    assert {wall.source.method for wall in result.model.walls} == {"ai"}
+    assert result.report.guessed_wall_layers is False
+    assert "X-17" not in {item.name for item in result.questions}
+
+    user = m.Roles(layers={"X-17": "furniture"})
+    result = found(drawing, user_roles=user, ai_roles=ai)
+    assert result.model.walls == []
+    assert {item.name: item.origin for item in result.report.roles}["X-17"] == "user"
+
+
+def test_the_answer_of_the_ai_cannot_add_layers(house, parse):
+    result = found(parse(house()), ai_roles=m.Roles(layers={"made up": "wall"}))
+    assert "made up" not in {item.name for item in result.report.roles}
+    assert len(result.model.walls) == 4
+
+
+# --- Whole drawings ---
+
+
+def test_empty_and_unusable_drawings(new_doc, parse):
+    doc = new_doc()
+    doc.modelspace().add_text("Nothing here")
+    result = found(parse(doc))
+    assert (result.model.walls, result.model.rooms) == ([], [])
+
+
+def test_detection_is_repeatable(apartment):
+    first, second = (found(apartment).model_dump(exclude={"report"}) for _ in range(2))
+    assert first == second
+
+
+@pytest.mark.parametrize("sample", ["apartment", "messy"])
+def test_samples(request, sample):
+    drawing = request.getfixturevalue(sample)
+    result = found(drawing, drawing.units.value or "mm")
+    assert len(result.model.walls) >= 4
+    ids = {entity.id for entity in drawing.entities}
+    used = {source for wall in result.model.walls for source in wall.source.entity_ids}
+    assert used
+    assert used <= ids
+
+
+@pytest.mark.parametrize("style", STYLES)
+def test_random_plans(style):
+    """A small part of `python -m evaluation`, with limits a little below what it measures."""
+    hard = style in ("one layer, all loose", "one layer, plain lines")
+    total = Score()
+    for seed in range(5001, 5007):
+        total += run(style, seed)[2]
+    assert min(total.walls.recall, total.walls.precision) >= (0.95 if hard else 0.99)
+    assert min(total.openings.recall, total.openings.precision) >= (0.9 if hard else 0.97)
+    # Without a thickness, the area of a small room is too large to count as right.
+    rough = hard or style == "single lines"
+    assert min(total.rooms.recall, total.rooms.precision) >= (0.7 if rough else 0.9)

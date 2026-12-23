@@ -1,0 +1,249 @@
+/**
+ * Building model: what the lines of a drawing mean. Made by detection, corrected by people.
+ *
+ * Every length and coordinate is in drawing units and in the coordinate system of the drawing IR, so the
+ * model can be laid over the drawing and compared with it. `unit` says which unit it was detected with.
+ *
+ * A value that the drawing does not show is null. Nothing may fill it in except a person.
+ */
+import { z } from "zod";
+import { layerCategorySchema, pointSchema, unitSchema } from "./ir";
+
+export const MODEL_SCHEMA_VERSION = "1.0.0";
+
+/** Limits that keep one model small enough to check and draw interactively. */
+export const MODEL_LIMITS = { walls: 5000, openings: 5000, columns: 5000, stairs: 500, rooms: 2000 } as const;
+
+const idSchema = z.string().min(1).max(64);
+const lengthSchema = z.number().positive().max(1e12);
+const coordinateSchema = z.tuple([
+  z.number().min(-1e13).max(1e13),
+  z.number().min(-1e13).max(1e13),
+]);
+
+// --- Elements --------------------------------------------------------------------------------------
+
+export const sourceSchema = z.object({
+  /** `rules`: geometry and known names. `ai`: also relied on a name labelled by the AI. `user`: drawn or edited. */
+  method: z.enum(["rules", "ai", "user"]),
+  /** From 0 to 1. 1 for anything a person made or approved. */
+  confidence: z.number().min(0).max(1),
+  /** Entities of the drawing that this element was read from. */
+  entity_ids: z.array(z.string().max(64)).max(100),
+  /** Reasons for the result, written for the user. */
+  evidence: z.array(z.string().max(300)).max(10),
+});
+export type ElementSource = z.infer<typeof sourceSchema>;
+
+export const wallSchema = z.object({
+  id: idSchema,
+  /** Centre line. Walls that meet share the point where their centre lines cross. */
+  start: coordinateSchema,
+  end: coordinateSchema,
+  /** Null when the wall is drawn as a single line. */
+  thickness: lengthSchema.nullable(),
+  /** Null: the storey height in `heights.wall`. */
+  height: lengthSchema.nullable(),
+  /** Set by a person. Null: follows from the plan, see `resolution`. */
+  classification: z.enum(["external", "internal"]).nullable(),
+  source: sourceSchema,
+});
+export type Wall = z.infer<typeof wallSchema>;
+
+export const openingKindSchema = z.enum(["door", "window", "opening"]);
+export type OpeningKind = z.infer<typeof openingKindSchema>;
+
+export const openingSchema = z.object({
+  id: idSchema,
+  /** `opening` is a gap in the wall without a door or window. */
+  kind: openingKindSchema,
+  wall_id: idSchema,
+  /** Distance from the start of the wall to the middle of the opening, along the centre line. */
+  position: z.number().min(0).max(1e12),
+  width: lengthSchema,
+  /** Null: the height in `heights` for this kind. */
+  height: lengthSchema.nullable(),
+  /** Height of the lower edge above the floor. Null: `heights.window_sill` for windows, the floor otherwise. */
+  sill: z.number().min(0).max(1e12).nullable(),
+  /** Where a door hangs and which side of the wall it opens to, looking from the start to the end. */
+  swing: z
+    .object({ hinge: z.enum(["start", "end", "both"]), side: z.enum(["left", "right"]) })
+    .nullable(),
+  source: sourceSchema,
+});
+export type Opening = z.infer<typeof openingSchema>;
+
+export const columnShapeSchema = z.discriminatedUnion("type", [
+  z.object({ type: z.literal("polygon"), points: z.array(coordinateSchema).min(3).max(200) }),
+  z.object({ type: z.literal("circle"), center: coordinateSchema, radius: lengthSchema }),
+]);
+export type ColumnShape = z.infer<typeof columnShapeSchema>;
+
+export const columnSchema = z.object({
+  id: idSchema,
+  shape: columnShapeSchema,
+  /** Null: the storey height. */
+  height: lengthSchema.nullable(),
+  source: sourceSchema,
+});
+export type Column = z.infer<typeof columnSchema>;
+
+/** Position of a stair. Only its outline is known; steps are modelled in a later phase. */
+export const stairSchema = z.object({
+  id: idSchema,
+  outline: z.array(coordinateSchema).min(3).max(200),
+  /** Lines counted in the drawing, or null for a stair drawn by a person. */
+  step_lines: z.int().positive().nullable(),
+  source: sourceSchema,
+});
+export type Stair = z.infer<typeof stairSchema>;
+
+/** A name for a space. The space itself is whatever the walls enclose around `anchor`. */
+export const roomSchema = z.object({
+  id: idSchema,
+  name: z.string().min(1).max(120),
+  anchor: coordinateSchema,
+  source: sourceSchema,
+});
+export type Room = z.infer<typeof roomSchema>;
+
+/** Heights are not part of a plan, so all of them start empty. */
+export const heightsSchema = z.object({
+  wall: lengthSchema.nullable(),
+  door: lengthSchema.nullable(),
+  window_sill: z.number().min(0).max(1e12).nullable(),
+  /** Upper edge of windows above the floor. */
+  window_head: lengthSchema.nullable(),
+});
+export type Heights = z.infer<typeof heightsSchema>;
+
+export const buildingModelSchema = z.object({
+  schema_version: z.literal(MODEL_SCHEMA_VERSION),
+  unit: unitSchema,
+  heights: heightsSchema,
+  walls: z.array(wallSchema).max(MODEL_LIMITS.walls),
+  openings: z.array(openingSchema).max(MODEL_LIMITS.openings),
+  columns: z.array(columnSchema).max(MODEL_LIMITS.columns),
+  stairs: z.array(stairSchema).max(MODEL_LIMITS.stairs),
+  rooms: z.array(roomSchema).max(MODEL_LIMITS.rooms),
+});
+export type BuildingModel = z.infer<typeof buildingModelSchema>;
+
+// --- Resolution ------------------------------------------------------------------------------------
+
+const ringSchema = z.array(pointSchema).min(3);
+
+/** The first ring is the outer edge, the others are holes. */
+export const polygonSchema = z.array(ringSchema).min(1);
+export type Polygon = z.infer<typeof polygonSchema>;
+
+export const modelIssueCodeSchema = z.enum([
+  "thickness_missing",
+  "wall_end_loose",
+  "walls_overlap",
+  "opening_outside_wall",
+  "openings_overlap",
+  "room_not_enclosed",
+  "door_without_wall",
+  "curved_wall",
+]);
+export type ModelIssueCode = z.infer<typeof modelIssueCodeSchema>;
+
+export const modelIssueSchema = z.object({
+  code: modelIssueCodeSchema,
+  /** `error` prevents a correct 3D model. */
+  severity: z.enum(["info", "warning", "error"]),
+  message: z.string(),
+  element_ids: z.array(z.string()),
+  location: pointSchema.nullable(),
+});
+export type ModelIssue = z.infer<typeof modelIssueSchema>;
+
+/** Geometry that follows from the model. Computed by the processor, never edited or stored on its own. */
+export const resolutionSchema = z.object({
+  walls: z.array(
+    z.object({
+      wall_id: z.string(),
+      /** Footprint with joined corners. Footprints of different walls do not overlap. */
+      footprint: z.array(polygonSchema),
+      /** From the plan: a wall with the outside of the building on one side is external. Null when unclear. */
+      exposure: z.enum(["external", "internal"]).nullable(),
+    }),
+  ),
+  rooms: z.array(
+    z.object({
+      /** The entry in `rooms` that names this space, or null. */
+      room_id: z.string().nullable(),
+      boundary: polygonSchema,
+      /** In square drawing units. */
+      area: z.number().positive(),
+      /** A point well inside, for the label. */
+      label_point: pointSchema,
+    }),
+  ),
+  issues: z.array(modelIssueSchema),
+});
+export type Resolution = z.infer<typeof resolutionSchema>;
+
+// --- Detection -------------------------------------------------------------------------------------
+
+/** What a layer or block holds. `other` means: nothing that belongs in the building model. */
+export const roleSchema = z.enum([...layerCategorySchema.options, "other"]);
+export type Role = z.infer<typeof roleSchema>;
+
+const roleMapSchema = z.record(z.string().max(300), roleSchema);
+export const rolesSchema = z.object({ layers: roleMapSchema, blocks: roleMapSchema });
+export type Roles = z.infer<typeof rolesSchema>;
+
+export const roleAssignmentSchema = z.object({
+  kind: z.enum(["layer", "block"]),
+  name: z.string(),
+  role: roleSchema.nullable(),
+  /** Who decided. `none`: nobody could, and `role` is null. */
+  origin: z.enum(["user", "name", "ai", "none"]),
+  /** Entities on the layer, or uses of the block. */
+  count: z.int().nonnegative(),
+});
+export type RoleAssignment = z.infer<typeof roleAssignmentSchema>;
+
+/** A name that the rules cannot place. This is all the AI gets to see of a drawing. */
+export const roleQuestionSchema = z.object({
+  id: z.string(),
+  kind: z.enum(["layer", "block"]),
+  name: z.string(),
+  count: z.int().nonnegative(),
+  /** Entity types and how often they occur. */
+  contents: z.record(z.string(), z.int()),
+  /** Blocks only: width and depth in metres, smaller side first. */
+  size_m: z.tuple([z.number(), z.number()]).nullable(),
+});
+export type RoleQuestion = z.infer<typeof roleQuestionSchema>;
+
+export const detectionReportSchema = z.object({
+  roles: z.array(roleAssignmentSchema),
+  /** Names of the layers whose lines were read as walls. */
+  wall_layers: z.array(z.string()),
+  /** No layer was known to hold walls, so all unassigned lines were considered. */
+  guessed_wall_layers: z.boolean(),
+  /** Things in the drawing that did not become part of the model. */
+  issues: z.array(modelIssueSchema),
+  duration_ms: z.int().nonnegative(),
+});
+export type DetectionReport = z.infer<typeof detectionReportSchema>;
+
+/** Answer of the processor to a detection request. */
+export const detectionResultSchema = z.object({
+  model: buildingModelSchema,
+  resolution: resolutionSchema,
+  report: detectionReportSchema,
+  questions: z.array(roleQuestionSchema),
+});
+export type DetectionResult = z.infer<typeof detectionResultSchema>;
+
+/** Sent along with the drawing IR. */
+export const detectionOptionsSchema = z.object({
+  unit: unitSchema,
+  user_roles: rolesSchema,
+  ai_roles: rolesSchema,
+});
+export type DetectionOptions = z.infer<typeof detectionOptionsSchema>;

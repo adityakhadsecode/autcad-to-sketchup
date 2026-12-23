@@ -1,17 +1,25 @@
 /**
  * Contract between the Worker and the CAD processor.
  *
- * The signature covers the SHA-256 of the body, so the processor can prove both who sent a file and
- * that it arrived intact. The Python counterpart is services/cad-processor/app/security.py.
+ * The signature covers the SHA-256 of the document and of its options, so the processor can prove both
+ * who sent them and that they arrived intact. The Python counterpart is services/cad-processor/app/security.py.
  */
 import { z } from "zod";
 import { errorCodeSchema } from "../schemas/api";
 
 export const PROCESSOR_PARSE_PATH = "/v1/parse";
+/** Body: `DetectionOptions` as JSON, directly followed by a `DrawingIR`. Answer: `DetectionResult`. */
+export const PROCESSOR_DETECT_PATH = "/v1/detect";
+/** Body: a `BuildingModel`. Answer: its `Resolution`. */
+export const PROCESSOR_RESOLVE_PATH = "/v1/resolve";
 
 export const PROCESSOR_HEADERS = {
   timestamp: "x-timestamp",
+  /** Hash of the document in the body, in requests and in the answer to a parse request. */
   contentSha256: "x-content-sha256",
+  /** Options are optional. They come before the document, and have their own hash. */
+  optionsLength: "x-options-length",
+  optionsSha256: "x-options-sha256",
   signature: "x-signature",
   /** Response only: base64url-encoded JSON `DrawingSummary`. */
   summary: "x-drawing-summary",
@@ -25,8 +33,11 @@ export function canonicalRequest(input: {
   method: string;
   path: string;
   contentSha256: string;
+  /** Empty when the request has no options. */
+  optionsSha256?: string;
 }): string {
-  return ["v1", input.timestamp, input.method.toUpperCase(), input.path, input.contentSha256].join("\n");
+  const { timestamp, method, path, contentSha256, optionsSha256 = "" } = input;
+  return ["v2", timestamp, method.toUpperCase(), path, contentSha256, optionsSha256].join("\n");
 }
 
 export async function signRequest(
