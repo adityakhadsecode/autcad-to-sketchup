@@ -1,0 +1,39 @@
+import pytest
+
+from app.detection.layer_names import classify_layer_name
+
+
+@pytest.mark.parametrize(
+    ("name", "expected"),
+    [
+        ("WALL", "wall"),
+        ("A-WALL-FULL", "wall"),
+        ("Walls_External", "wall"),
+        ("EXTWALL", "wall"),
+        ("wall1", "wall"),
+        ("ExternalWalls", "wall"),
+        ("MUROS", "wall"),
+        ("Wände", "wall"),
+        ("floorplan.dwg|A-WALL", "wall"),
+        ("A-DOOR", "door"),
+        ("Türen", "door"),
+        ("A-GLAZ", "window"),
+        ("Fenêtres", "window"),
+        ("S-COLS", "column"),
+        ("A-FLOR-STRS", None),
+        ("A-ANNO-DIMS", "dimension"),
+        ("A-WALL-PATT", "hatch"),
+        ("A-DOOR-IDEN", "text"),
+        ("Defpoints", "sheet"),
+        ("DOORS-WINDOWS", None),
+        ("0", None),
+        ("Layer1", None),
+        ("", None),
+    ],
+)
+def test_hint(name, expected):
+    assert classify_layer_name(name)[0] == expected
+
+
+def test_ambiguous_name_keeps_its_evidence():
+    assert classify_layer_name("DOORS-WINDOWS") == (None, ["doors", "windows"])

@@ -193,7 +193,7 @@
           "type": "number",
           "exclusiveMinimum": 0
         },
-        "flattening": {
+        "flattening_ratio": {
           "type": "number",
           "exclusiveMinimum": 0
         }
@@ -201,7 +201,7 @@
       "required": [
         "coincidence",
         "gap",
-        "flattening"
+        "flattening_ratio"
       ],
       "additionalProperties": false
     },
@@ -446,6 +446,17 @@
                   }
                 ]
               },
+              "width": {
+                "anyOf": [
+                  {
+                    "type": "number",
+                    "exclusiveMinimum": 0
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
               "closed": {
                 "type": "boolean"
               },
@@ -468,6 +479,7 @@
               "type",
               "coordinates",
               "bulges",
+              "width",
               "closed",
               "closure"
             ],

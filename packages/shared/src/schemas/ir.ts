@@ -124,6 +124,8 @@ export const polylineSchema = z.object({
   coordinates: z.array(pointSchema).min(2),
   /** DXF bulge per vertex (tan of a quarter of the arc angle), or null when all segments are straight. */
   bulges: z.array(z.number()).nullable(),
+  /** Constant drawn width. Walls are sometimes drawn as one wide polyline. Null when zero or varying. */
+  width: z.number().positive().nullable(),
   closed: z.boolean(),
   /** `flag`: closed in the file. `coincident`: first and last vertex are the same point. */
   closure: z.enum(["flag", "coincident", "open"]),
@@ -157,7 +159,7 @@ export const ellipseSchema = z.object({
   end_param: z.number(),
 });
 
-/** Flattened to a polyline within `tolerances.flattening`. */
+/** Flattened to a polyline; see `tolerances.flattening_ratio`. */
 export const splineSchema = z.object({
   ...entityBase,
   type: z.literal("spline"),
@@ -287,11 +289,14 @@ export const drawingIrSchema = z.object({
   }),
   units: unitsSchema,
   extents: extentsSchema.nullable(),
-  /** Tolerances used by diagnostics, in drawing units. */
+  /** Tolerances used while parsing. The first two are in drawing units. */
   tolerances: z.object({
+    /** Points closer than this count as the same point. */
     coincidence: z.number().positive(),
+    /** Points closer than this, but not coincident, are reported as a gap. */
     gap: z.number().positive(),
-    flattening: z.number().positive(),
+    /** Largest chord error of flattened curves, as a fraction of the size of the curve itself. */
+    flattening_ratio: z.number().positive(),
   }),
   layers: z.array(layerSchema),
   entities: z.array(entitySchema),

@@ -1,0 +1,50 @@
+"""Real output must satisfy the JSON Schemas generated from the TypeScript definitions."""
+
+import json
+
+import pytest
+from jsonschema import Draft202012Validator
+
+from app.errors import ErrorCode
+from app.pipeline import parse_drawing, summarize
+from tests.conftest import REPO, SAMPLES
+
+SHARED = REPO / "packages" / "shared"
+
+
+def validator(name: str) -> Draft202012Validator:
+    schema = json.loads((SHARED / "json-schema" / name).read_text())
+    Draft202012Validator.check_schema(schema)
+    return Draft202012Validator(schema)
+
+
+@pytest.mark.parametrize("sample", ["apartment", "messy"])
+def test_output_matches_the_shared_schema(sample):
+    drawing = parse_drawing(SAMPLES / f"{sample}.dxf")
+    document = json.loads(drawing.model_dump_json())
+    errors = [error.message for error in validator("drawing-ir.schema.json").iter_errors(document)]
+    assert errors == []
+    summary = json.loads(summarize(drawing, 12).model_dump_json())
+    assert list(validator("drawing-summary.schema.json").iter_errors(summary)) == []
+
+
+def test_samples_cover_the_common_entity_types():
+    """Otherwise the test above would prove little."""
+    drawing = parse_drawing(SAMPLES / "apartment.dxf")
+    assert set(drawing.stats.entities) >= {
+        "line",
+        "polyline",
+        "arc",
+        "circle",
+        "ellipse",
+        "text",
+        "hatch",
+        "insert",
+        "dimension",
+    }
+
+
+def test_error_codes_exist_in_the_shared_definition():
+    source = (SHARED / "src" / "schemas" / "api.ts").read_text()
+    missing = [code for code in ErrorCode.__args__ if f'"{code}"' not in source]
+    assert missing == []

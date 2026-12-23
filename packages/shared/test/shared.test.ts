@@ -41,7 +41,7 @@ describe("IR schema", () => {
   const base = { id: "e1", handle: "2F", layer: "WALL", color: null, parent: null, duplicate_of: null };
 
   it("accepts a closed polyline and rejects a one-point one", () => {
-    const polyline = { ...base, type: "polyline", bulges: null, closed: true, closure: "flag" };
+    const polyline = { ...base, type: "polyline", bulges: null, width: null, closed: true, closure: "flag" };
     expect(entitySchema.safeParse({ ...polyline, coordinates: [[0, 0], [5000, 0], [5000, 200]] }).success).toBe(true);
     expect(entitySchema.safeParse({ ...polyline, coordinates: [[0, 0]] }).success).toBe(false);
   });
