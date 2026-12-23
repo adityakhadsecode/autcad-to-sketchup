@@ -1,0 +1,118 @@
+import { type D1Migration, createExecutionContext, createMessageBatch, getQueueResult } from "cloudflare:test";
+import { env as workerEnv } from "cloudflare:workers";
+import type { DrawingSummary, JobMessage, Project } from "@planform/shared";
+import { expect, vi } from "vitest";
+import type { Env } from "../src/env";
+import worker from "../src/index";
+
+interface TestEnv extends Env {
+  TEST_MIGRATIONS: D1Migration[];
+}
+
+/** Messages are captured instead of delivered, so each test decides when a job runs. */
+export const send = vi.fn<(message: JobMessage) => Promise<void>>(async () => {});
+
+export const env = {
+  ...(workerEnv as unknown as TestEnv),
+  JOBS: { send } as unknown as Queue<JobMessage>,
+} satisfies TestEnv;
+
+export const ORIGIN = "http://localhost:3000";
+
+export const DXF = "0\nSECTION\n2\nENTITIES\n0\nLINE\n8\nWALL\n10\n0\n20\n0\n11\n5000\n21\n0\n0\nENDSEC\n0\nEOF\n";
+
+/** A browser with its own cookie. */
+export class Client {
+  cookie = "";
+
+  static async create(): Promise<Client> {
+    const client = new Client();
+    const response = await client.request("POST", "/session");
+    expect(response.status).toBe(204);
+    client.cookie = response.headers.get("Set-Cookie")?.split(";")[0] ?? "";
+    return client;
+  }
+
+  async request(
+    method: string,
+    path: string,
+    init: { body?: BodyInit; headers?: Record<string, string>; env?: Env } = {},
+  ): Promise<Response> {
+    const headers = new Headers({ Origin: ORIGIN, ...init.headers });
+    if (this.cookie) headers.set("Cookie", this.cookie);
+    if (typeof init.body === "string" && !headers.has("Content-Length")) {
+      headers.set("Content-Length", String(new TextEncoder().encode(init.body).byteLength));
+    }
+    const request = new Request(`http://api.test/api${path}`, { method, headers, body: init.body });
+    return worker.fetch(request, init.env ?? env, createExecutionContext());
+  }
+
+  async json<T = Project>(method: string, path: string, body?: unknown): Promise<T> {
+    const response = await this.request(method, path, body === undefined ? {} : { body: JSON.stringify(body) });
+    expect(response.status, `${method} ${path}`).toBeLessThan(300);
+    return response.json<T>();
+  }
+
+  createProject = (name = "House") => this.json("POST", "/projects", { name });
+
+  upload = (projectId: string, content: string = DXF, filename = "plan.dxf", headers = {}) =>
+    this.request("PUT", `/projects/${projectId}/drawing`, {
+      body: content,
+      headers: { "X-Filename": encodeURIComponent(filename), ...headers },
+    });
+}
+
+export async function errorCode(response: Response): Promise<string> {
+  const { error } = await response.json<{ error: { code: string; message: string } }>();
+  expect(error.message).toBeTruthy();
+  return error.code;
+}
+
+export const lastJobId = () => send.mock.lastCall?.[0].job_id ?? "";
+
+export async function deliver(jobId: string, attempts = 1, queue = "cad-jobs") {
+  const batch = createMessageBatch<JobMessage>(queue, [
+    { id: "m1", timestamp: new Date(), attempts, body: { job_id: jobId } },
+  ]);
+  const context = createExecutionContext();
+  await worker.queue(batch, env);
+  const result = await getQueueResult(batch, context);
+  return { acked: result.explicitAcks.includes("m1"), retried: result.retryMessages[0] };
+}
+
+export const SUMMARY: DrawingSummary = {
+  schema_version: "1.0.0",
+  release: "R2018",
+  units: {
+    value: "mm",
+    source: "header",
+    insunits: 4,
+    to_mm: 1,
+    needs_confirmation: false,
+    reason: "The file says millimetres. The drawing is 5 × 3 m.",
+    candidates: [],
+  },
+  extents: { min: [0, 0], max: [5000, 3000] },
+  entity_count: 1,
+  layer_count: 2,
+  issue_counts: { info: 0, warning: 0, error: 0 },
+  duration_ms: 12,
+};
+
+/** Base64url of UTF-8 JSON, as the processor sends it. */
+export function encodeSummary(summary: unknown): string {
+  const bytes = new TextEncoder().encode(JSON.stringify(summary));
+  return btoa(String.fromCharCode(...bytes)).replaceAll("+", "-").replaceAll("/", "_");
+}
+
+export function processorAnswers(ir = '{"entities":[]}', summary: unknown = SUMMARY): Response {
+  return new Response(ir, {
+    headers: {
+      "Content-Length": String(new TextEncoder().encode(ir).byteLength),
+      "X-Drawing-Summary": encodeSummary(summary),
+    },
+  });
+}
+
+export const processorFails = (status: number, code: string, retryable: boolean) =>
+  Response.json({ error: { code, message: `Failed: ${code}`, retryable } }, { status });

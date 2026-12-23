@@ -1,0 +1,39 @@
+{
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "planform-api",
+  "main": "src/index.ts",
+  "compatibility_date": "2026-12-01",
+  "observability": { "enabled": true },
+  "vars": {
+    // Comma-separated origins that may send write requests.
+    "APP_ORIGINS": "http://localhost:3000",
+    "CAD_PROCESSOR_URL": "http://localhost:8000",
+    "MAX_UPLOAD_BYTES": "52428800",
+    // "development" drops the Secure flag from the session cookie. Set "production" when deploying.
+    "ENVIRONMENT": "development"
+  },
+  // Secret (wrangler secret put): CAD_PROCESSOR_SECRET
+  "d1_databases": [
+    {
+      "binding": "DB",
+      "database_name": "planform",
+      "migrations_dir": "migrations"
+    }
+  ],
+  "r2_buckets": [{ "binding": "FILES", "bucket_name": "planform-files" }],
+  "queues": {
+    "producers": [{ "binding": "JOBS", "queue": "cad-jobs" }],
+    "consumers": [
+      {
+        "queue": "cad-jobs",
+        // One drawing per invocation: each parse may take minutes.
+        "max_batch_size": 1,
+        "max_batch_timeout": 0,
+        // Keep in step with MAX_DELIVERIES in src/queues/parse.ts.
+        "max_retries": 3,
+        "dead_letter_queue": "cad-jobs-dlq"
+      },
+      { "queue": "cad-jobs-dlq", "max_batch_size": 10 }
+    ]
+  }
+}

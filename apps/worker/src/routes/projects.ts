@@ -1,0 +1,129 @@
+import { confirmUnitSchema, createProjectSchema, updateProjectSchema } from "@planform/shared";
+import { type Context, Hono } from "hono";
+import type { z } from "zod";
+import type { AppContext } from "../env";
+import { ApiError, notFound } from "../errors";
+import * as projects from "../services/projects";
+import { storeUpload } from "../services/uploads";
+
+const MAX_JSON_BYTES = 10_000;
+
+async function readJson<T>(c: Context<AppContext>, schema: z.ZodType<T>): Promise<T> {
+  // The declared length is checked before reading, so a large body is never buffered.
+  const length = Number(c.req.header("Content-Length"));
+  if (!length || length > MAX_JSON_BYTES) {
+    throw new ApiError("bad_request", "The request body is missing or too large.");
+  }
+  let value: unknown;
+  try {
+    value = JSON.parse(await c.req.text());
+  } catch {
+    throw new ApiError("bad_request", "The request body is not valid JSON.");
+  }
+  const parsed = schema.safeParse(value);
+  if (!parsed.success) {
+    throw new ApiError("bad_request", parsed.error.issues[0]?.message ?? "Invalid request.");
+  }
+  return parsed.data;
+}
+
+/** RFC 6266, with an ASCII fallback for the file name. */
+function attachment(filename: string): string {
+  const ascii = filename.replace(/[^\x20-\x7e]|["\\%]/g, "_");
+  const encoded = encodeURIComponent(filename).replace(/['()*]/g, (char) =>
+    `%${char.charCodeAt(0).toString(16).toUpperCase()}`,
+  );
+  return `attachment; filename="${ascii}"; filename*=UTF-8''${encoded}`;
+}
+
+export const projectRoutes = new Hono<AppContext>()
+  .get("/", async (c) => c.json({ projects: await projects.listProjects(c.env, c.var.userId) }))
+
+  .post("/", async (c) => {
+    const { name } = await readJson(c, createProjectSchema);
+    const id = await projects.createProject(c.env, c.var.userId, name);
+    return c.json(await projects.getProject(c.env, c.var.userId, id), 201);
+  })
+
+  .get("/:id", async (c) =>
+    c.json(await projects.getProject(c.env, c.var.userId, c.req.param("id"))),
+  )
+
+  .patch("/:id", async (c) => {
+    const { name } = await readJson(c, updateProjectSchema);
+    const id = c.req.param("id");
+    await projects.renameProject(c.env, c.var.userId, id, name);
+    return c.json(await projects.getProject(c.env, c.var.userId, id));
+  })
+
+  .delete("/:id", async (c) => {
+    await projects.deleteProject(c.env, c.var.userId, c.req.param("id"));
+    return c.body(null, 204);
+  })
+
+  .put("/:id/drawing", async (c) => {
+    const projectId = c.req.param("id");
+    await projects.assertOwned(c.env, c.var.userId, projectId);
+    const drawingId = crypto.randomUUID();
+    const key = `projects/${projectId}/drawings/${drawingId}/source.dxf`;
+    const upload = await storeUpload(c.env, key, {
+      body: c.req.raw.body,
+      filename: c.req.header("X-Filename"),
+      contentLength: c.req.header("Content-Length"),
+    });
+    await projects.addDrawing(c.env, projectId, {
+      id: drawingId,
+      filename: upload.filename,
+      size_bytes: upload.size,
+      sha256: upload.sha256,
+      source_key: key,
+    });
+    return c.json(await projects.getProject(c.env, c.var.userId, projectId), 202);
+  })
+
+  .post("/:id/drawing/parse", async (c) => {
+    const id = c.req.param("id");
+    await projects.restartParse(c.env, c.var.userId, id);
+    return c.json(await projects.getProject(c.env, c.var.userId, id), 202);
+  })
+
+  .put("/:id/drawing/unit", async (c) => {
+    const { unit } = await readJson(c, confirmUnitSchema);
+    const id = c.req.param("id");
+    await projects.confirmUnit(c.env, c.var.userId, id, unit);
+    return c.json(await projects.getProject(c.env, c.var.userId, id));
+  })
+
+  .get("/:id/drawing/source", async (c) => {
+    const drawing = await projects.currentDrawing(c.env, c.var.userId, c.req.param("id"));
+    const object = await c.env.FILES.get(drawing.source_key);
+    if (!object) throw notFound("The uploaded file");
+    return new Response(object.body, {
+      headers: {
+        "Content-Type": "application/octet-stream",
+        "Content-Length": String(object.size),
+        "Content-Disposition": attachment(drawing.filename),
+        "Cache-Control": "private, no-store",
+      },
+    });
+  })
+
+  .get("/:id/drawing/ir", async (c) => {
+    const drawing = await projects.currentDrawing(c.env, c.var.userId, c.req.param("id"));
+    if (!drawing.ir_key) throw notFound("The parsed drawing");
+    const object = await c.env.FILES.get(drawing.ir_key, { onlyIf: c.req.raw.headers });
+    if (!object) throw notFound("The parsed drawing");
+    const headers = new Headers({
+      "Content-Type": "application/json",
+      // Revalidated on every load: parsing the drawing again replaces the document.
+      "Cache-Control": "private, no-cache",
+      ETag: object.httpEtag,
+    });
+    if (!("body" in object)) return new Response(null, { status: 304, headers });
+    headers.set("Content-Length", String(object.size));
+    if (c.req.query("download") !== undefined) {
+      const name = drawing.filename.replace(/\.[^.]+$/, "");
+      headers.set("Content-Disposition", attachment(`${name}.ir.json`));
+    }
+    return new Response((object as R2ObjectBody).body, { headers });
+  });

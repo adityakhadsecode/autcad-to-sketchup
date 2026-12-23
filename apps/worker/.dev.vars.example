@@ -1,0 +1,2 @@
+# Shared with the CAD processor. Must match CAD_PROCESSOR_SECRET there.
+CAD_PROCESSOR_SECRET=local-development-secret-not-for-production
