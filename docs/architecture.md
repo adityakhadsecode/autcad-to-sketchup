@@ -1,0 +1,133 @@
+# Architecture
+
+Converts 2D CAD floor plans into editable 3D models that open in SketchUp.
+
+The governing rule: **AI interprets, deterministic code builds.** A language model may label what a
+piece of linework *is*. It never produces a vertex that ends up in a model. Every coordinate in an
+export must be traceable to a DXF entity or to a value a person typed.
+
+## System overview
+
+```
+ Browser ── same origin ──► apps/web (Next.js)  ── /api/* rewrite ──► apps/worker (Cloudflare Worker)
+                                                                        │  D1: users, projects, drawings, jobs
+                                                                        │  R2: source files, IR, (later) models
+                                                                        ▼
+                                                              Cloudflare Queue "cad-jobs"
+                                                                        │  (dead letters → "cad-jobs-dlq")
+                                                                        ▼
+                                                              Worker queue consumer
+                                                                        │  HMAC-signed HTTPS, streamed body
+                                                                        ▼
+                                                     services/cad-processor (Python container)
+                                                       stateless: bytes in → validated JSON out
+```
+
+| Component | Responsibility | Must not |
+|---|---|---|
+| `apps/web` | Upload, 2D/3D inspection, correction UI | Hold secrets, parse CAD, compute model geometry |
+| `apps/worker` | Sessions, ownership checks, storage, job state, retries, (later) AI calls | Do CPU-heavy CAD work |
+| `services/cad-processor` | Parse DXF, diagnose geometry, (later) detect walls, build meshes, export | Know about users, storage keys or AI |
+| `packages/shared` | Zod schemas for the IR and every API payload; request-signing contract | Contain runtime I/O |
+
+## Pipeline and where each stage lives
+
+| Stage | Runs in | Output | Phase |
+|---|---|---|---|
+| 1 Upload + validation | Worker | R2 object, D1 job | 1 |
+| 2 CAD parsing | Processor | `DrawingIR` JSON | 1 |
+| 3 Interpretation | Processor heuristics first, then Worker → AI for what is left | `ArchitecturalModel` JSON | 2 |
+| 4 Human correction | Web, saved through Worker | edited `ArchitecturalModel` | 2 |
+| 5 Geometry engine | Processor | meshes | 3 |
+| 6 3D editor | Web | parameter edits → stage 5 again | 4 |
+| 7 Export | Processor | GLB, DAE, OBJ in R2 | 5 |
+
+Each stage reads one JSON document and writes another, so each can be tested on its own with fixture
+files.
+
+## Decisions
+
+### D1. Zod is the source of truth for schemas; Python mirrors it and is contract-tested
+The IR is produced by Python and consumed by TypeScript. `packages/shared` defines it in Zod and
+generates `packages/shared/json-schema/*.json`. The Python side has equivalent Pydantic models, and a
+Python test validates real parser output against the generated JSON Schema. If either side drifts, a
+test fails.
+
+### D2. The processor is stateless and has no storage credentials
+The Worker streams the file to the processor and streams the result back into R2. A compromised or
+crashed parser therefore cannot reach other users' files. The processor never sees a storage key,
+file name or user ID.
+
+### D3. Requests to the processor are HMAC-signed over the body hash
+The Worker already computes the SHA-256 of an upload while streaming it to R2. It signs
+`timestamp, method, path, body hash`. The processor recomputes the hash, so one mechanism gives
+authentication, a replay window and an end-to-end integrity check. The secret never travels.
+
+### D4. Every parse runs in a disposable child process
+Uploaded CAD is hostile input: nested blocks can expand exponentially, and malformed files can exhaust
+memory. Each parse runs in its own OS process with a wall-clock timeout, an address-space limit and an
+entity limit, and with no secrets in its environment. A bad file kills only its own process.
+
+### D5. Parsing never moves a coordinate
+Duplicates, gaps, overlaps and open outlines are *reported*, with entity IDs and locations, and
+duplicates are *flagged*. Nothing is snapped or merged at this stage. Closing a 3 mm gap is an
+interpretation; it belongs to wall detection (Phase 2), where it can be shown to the user and undone.
+
+### D6. Inserts are kept and also expanded
+A block insert (often a door or window) is emitted as an `insert` entity with its name, transform and
+attributes, and its contents are emitted as ordinary world-coordinate entities that point to it with
+`parent`. Detection needs the semantics; preview and geometry need the coordinates. The entity limit
+bounds the expansion.
+
+### D7. Units are never silently assumed
+`$INSUNITS` is often missing or left at a template default. The IR records the unit, where it came
+from, and whether a person must confirm it. The confirmed unit is stored next to the drawing, not
+baked into coordinates, so changing it never needs a re-parse.
+
+### D8. Sessions without accounts, for now
+There is no sign-in yet. The Worker issues each browser a random 256-bit session token (HttpOnly
+cookie, stored only as a hash) that owns its projects, and every read and write is checked against
+that owner. This gives real isolation between users without locking in an identity provider. The
+limits: clearing cookies loses access, and there is no cross-device use. **Accounts and rate limiting
+are required before a public launch.**
+
+### D9. The API is same-origin
+The browser only calls `/api/*` on the web origin. Next.js rewrites it to the Worker in development;
+in production, route `/api/*` on the site's domain to the Worker. There is no CORS surface, and the
+session cookie stays `SameSite=Lax`.
+
+### D10. The 2D preview uses Canvas 2D, not Three.js
+Plans are flat linework with text. Canvas 2D gives exact line widths and text, and double-precision
+pan and zoom. Three.js arrives in Phase 4, where there is something 3D to show.
+
+## Trust boundaries
+
+1. **Browser → Worker.** Session cookie, Origin check on writes, Zod-validated bodies, ownership check
+   in every query. Unowned and missing resources both return 404.
+2. **Upload → storage.** Extension, declared and actual size, and leading bytes are checked before a
+   file is kept. The object key is generated; the user's file name is only ever metadata.
+3. **Worker → processor.** Signed (D3). Error bodies are `{code, message}`, never a traceback.
+4. **CAD file → parser.** Isolated (D4).
+5. **AI → pipeline (Phase 2).** The AI provider key is a Worker secret. Output is schema-validated and may only refer
+   to entity IDs that exist in the IR.
+
+## Job lifecycle
+
+```
+queued ──► processing ──► succeeded
+  ▲            │
+  └─ retry ────┤  (transient: processor unreachable, busy, 5xx)
+               └────────► failed   (permanent: invalid file, too complex, timed out; or retries used up)
+```
+
+Permanent failures are not retried. Transient ones use the queue's delayed retry. Messages that still
+fail land in the dead-letter queue, whose consumer marks the job failed so no job hangs. Every
+transition is written to `job_events`.
+
+## Deployment
+
+| Piece | Target | Status |
+|---|---|---|
+| Worker, D1, R2, Queues | Cloudflare (`apps/worker/wrangler.jsonc`) | Configured, runs locally, not deployed |
+| Processor | Any container host. Cloudflare Containers fits best: same account, scales to zero. Needs `standard-1` (4 GiB) or larger | `Dockerfile` provided, not deployed |
+| Web | Undecided: OpenNext on Workers, or Vercel. Either works with D9 | Not deployed |
