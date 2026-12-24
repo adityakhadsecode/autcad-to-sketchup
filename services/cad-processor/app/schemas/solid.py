@@ -5,10 +5,25 @@ from typing import Annotated, Literal
 from pydantic import Field
 
 from app.schemas.ir import Model
+from app.schemas.model import OpeningKind
 
 SCHEMA_VERSION = "1.0.0"
 
 SolidKind = Literal["external_wall", "internal_wall", "wall", "column", "slab"]
+
+
+class CutOpening(Model):
+    id: str
+    kind: OpeningKind
+    corners: list[tuple[float, float]] = Field(min_length=4, max_length=4)
+    bottom: float
+    top: float
+
+
+class SolidExtras(Model):
+    kind: SolidKind
+    id: str | None = None
+    openings: list[CutOpening] | None = None
 
 
 class SolidGroup(Model):

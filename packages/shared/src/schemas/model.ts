@@ -14,7 +14,7 @@ export const MODEL_SCHEMA_VERSION = "1.0.0";
 /** Limits that keep one model small enough to check and draw interactively. */
 export const MODEL_LIMITS = { walls: 5000, openings: 5000, columns: 5000, stairs: 500, rooms: 2000 } as const;
 
-const idSchema = z.string().min(1).max(64);
+export const idSchema = z.string().min(1).max(64);
 const lengthSchema = z.number().positive().max(1e12);
 const coordinateSchema = z.tuple([
   z.number().min(-1e13).max(1e13),

@@ -76,6 +76,12 @@ def test_build_summary_matches_the_shared_schema(tmp_path):
     assert summary["notes"]
     errors = validator("solid-summary.schema.json").iter_errors(summary)
     assert [error.message for error in errors] == []
+    data = target.read_bytes()
+    nodes = json.loads(data[20 : 20 + int.from_bytes(data[12:16], "little")])["nodes"]
+    extras = [node["extras"] for node in nodes if "mesh" in node]
+    assert any("openings" in item for item in extras)
+    checked = validator("solid-extras.schema.json")
+    assert [error.message for item in extras for error in checked.iter_errors(item)] == []
 
 
 def test_resolution_lists_missing_heights():

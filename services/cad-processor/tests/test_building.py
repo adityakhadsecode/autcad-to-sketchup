@@ -448,13 +448,18 @@ def test_inaccurate_drawings_are_built_as_they_are(seed):
 # --- The file ---
 
 
+def written(building: Building, folder) -> dict:
+    """The JSON part of the file."""
+    write_glb(building, folder / "model.glb")
+    data = (folder / "model.glb").read_bytes()
+    assert data[:4] == b"glTF"
+    return json.loads(data[20 : 20 + struct.unpack("<I", data[12:16])[0]])
+
+
 def test_the_file_says_what_everything_is(tmp_path):
     openings = [opening("d", "inner", 1000, 900)]
     building = build(with_heights(model(house(), openings, [column("c", 1500, 2000)]), slab=200))
-    write_glb(building, tmp_path / "model.glb")
-    data = (tmp_path / "model.glb").read_bytes()
-    assert data[:4] == b"glTF"
-    document = json.loads(data[20 : 20 + struct.unpack("<I", data[12:16])[0]])
+    document = written(building, tmp_path)
     nodes = {node["name"]: node for node in document["nodes"]}
     groups = {
         name: [document["nodes"][child]["name"] for child in nodes[name]["children"]]
@@ -466,7 +471,10 @@ def test_the_file_says_what_everything_is(tmp_path):
         "Columns": ["Column 1"],
         "Floors": ["Floor 1"],
     }
-    assert nodes["Internal wall 1"]["extras"] == {"kind": "internal_wall", "id": "inner"}
+    inner = nodes["Internal wall 1"]["extras"]
+    assert (inner["kind"], inner["id"]) == ("internal_wall", "inner")
+    assert [item["id"] for item in inner["openings"]] == ["d"]
+    assert nodes["External wall 1"]["extras"] == {"kind": "external_wall", "id": "o0"}
     assert nodes["Floor 1"]["extras"] == {"kind": "slab"}
     assert {item["name"] for item in document["materials"]} == {
         "External wall",
@@ -474,6 +482,45 @@ def test_the_file_says_what_everything_is(tmp_path):
         "Column",
         "Floor",
     }
+
+
+@pytest.mark.parametrize("angle", [0.0, 0.6])
+@pytest.mark.parametrize("origin", [(0.0, 0.0), (447_123_456.0, 5_412_987_654.0)])
+def test_the_file_says_where_openings_are(tmp_path, origin, angle):
+    openings = [
+        opening("door", "inner", 1000, 900),
+        opening("window", "o0", 1500, 1200, "window"),
+        opening("passage", "o1", 2000, 800, "opening"),
+    ]
+    building = build(with_heights(model(house(origin, angle), openings), door=2999.5, slab=200))
+    document = written(building, tmp_path)
+    nodes = [node for node in document["nodes"] if "openings" in node.get("extras", {})]
+    found = {
+        item["id"]: (node["name"], item) for node in nodes for item in node["extras"]["openings"]
+    }
+    # The lintel over this door would be thinner than the tolerance, so the door goes to the top.
+    heights = {
+        name: (item["kind"], item["bottom"], item["top"]) for name, (_, item) in found.items()
+    }
+    assert heights == {
+        "door": ("door", 0.0, 3.0),
+        "window": ("window", 0.9, 2.1),
+        "passage": ("opening", 0.0, 2.4),
+    }
+    scene = trimesh.load(tmp_path / "model.glb", file_type="glb")
+    for name, item in found.values():
+        first, second, third, _ = (np.array([x, 0.0, z]) for x, z in item["corners"])
+        middle = (first + third) / 2 + [0.0, (item["bottom"] + item["top"]) / 2, 0.0]
+        along, across = (second - first) / 2, (third - second) / 2
+        # Just inside its corners the wall is empty. Just past them, along the wall, it is not.
+        for reach, filled in ((0.98, 0), (1.02, 1)):
+            points = [
+                middle + i * reach * along + j * 0.98 * across for i in (-1, 1) for j in (-1, 1)
+            ]
+            assert (
+                np.round(winding(np.array(points), scene.geometry[name])).tolist() == [filled] * 4
+            )
+            assert np.linalg.norm(across) == pytest.approx(0.05 if name.startswith("Int") else 0.15)
 
 
 SCALES = {"mm": 1.0, "cm": 10.0, "m": 1000.0, "in": 25.4, "ft": 304.8}

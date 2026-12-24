@@ -7,8 +7,8 @@ import trimesh
 from trimesh.visual import TextureVisuals
 from trimesh.visual.material import PBRMaterial
 
-from app.geometry.building import KIND_NAMES, Building
-from app.schemas.solid import SolidKind
+from app.geometry.building import KIND_NAMES, Building, Element
+from app.schemas.solid import CutOpening, SolidExtras, SolidKind
 
 #: Only to tell the kinds apart. Choosing materials is up to the user.
 COLORS: dict[SolidKind, tuple[int, int, int]] = {
@@ -32,6 +32,21 @@ def offset(building: Building) -> tuple[float, float]:
 def _y_up(points: np.ndarray) -> np.ndarray:
     """A quarter turn around the X axis. North of the drawing points to -Z."""
     return np.column_stack([points[:, 0], points[:, 2], -points[:, 1]])
+
+
+def _extras(element: Element, scale: float) -> SolidExtras:
+    """What the file says about an element. Programs that do not know it ignore it."""
+    openings = [
+        CutOpening(
+            id=cut.opening.id,
+            kind=cut.opening.kind,
+            corners=[(x * scale, -y * scale) for x, y in outline.exterior.coords[:-1]],
+            bottom=cut.bottom * scale,
+            top=cut.top * scale,
+        )
+        for cut, outline in element.openings
+    ]
+    return SolidExtras(kind=element.kind, id=element.id, openings=openings or None)
 
 
 def write_glb(building: Building, target: Path) -> None:
@@ -67,6 +82,6 @@ def write_glb(building: Building, target: Path) -> None:
             node_name=element.name,
             geom_name=element.name,
             parent_node_name=group,
-            metadata={"kind": element.kind} | ({"id": element.id} if element.id else {}),
+            metadata=_extras(element, scale).model_dump(exclude_defaults=True),
         )
     target.write_bytes(scene.export(file_type="glb"))

@@ -7,7 +7,7 @@ import itertools
 import logging
 from collections import defaultdict
 from collections.abc import Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 
 import shapely
 from shapely import MultiPolygon, Polygon
@@ -58,12 +58,25 @@ HEIGHT_NAMES = {
 
 
 @dataclass(frozen=True)
+class Cut:
+    """An opening as it was cut out of its wall: from `low` to `high` along it, over all of it."""
+
+    opening: m.Opening
+    low: float
+    high: float
+    bottom: float
+    top: float
+
+
+@dataclass(frozen=True)
 class Element:
     #: The element of the model. Floors are not in the model, so they have none.
     id: str | None
     kind: SolidKind
     name: str
     solid: Solid
+    #: Openings of a wall, with their corners in the plan.
+    openings: list[tuple[Cut, Polygon]] = field(default_factory=list)
 
 
 @dataclass(frozen=True)
@@ -109,21 +122,22 @@ def build(model: m.BuildingModel) -> Building:
     _require_complete(model, resolution)
     mm = 1.0 / MM_PER_UNIT[model.unit]
     walls, columns = _storey(model, plan, mm)
+    cuts = _cut_openings(model, plan, walls, mm)
     slabs, notes = _slabs(model, plan)
     exposure = {item.wall_id: item.exposure for item in resolution.walls}
 
-    planned: list[tuple[str | None, SolidKind, list[Layer]]] = []
-    for wall, layers in zip(model.walls, walls, strict=True):
+    planned: list[tuple[str | None, SolidKind, list[Layer], list[tuple[Cut, Polygon]]]] = []
+    for wall, layers, openings in zip(model.walls, walls, cuts, strict=True):
         side = wall.classification or exposure[wall.id]
-        planned.append((wall.id, f"{side}_wall" if side else "wall", layers))
+        planned.append((wall.id, f"{side}_wall" if side else "wall", layers, openings))
     for column, layers in zip(model.columns, columns, strict=True):
-        planned.append((column.id, "column", layers))
-    planned += [(None, "slab", [layer]) for layer in slabs]
+        planned.append((column.id, "column", layers, []))
+    planned += [(None, "slab", [layer], []) for layer in slabs]
 
     elements: list[Element] = []
     counters: dict[SolidKind, itertools.count] = defaultdict(lambda: itertools.count(1))
     hidden = 0
-    for element_id, kind, layers in planned:
+    for element_id, kind, layers, openings in planned:
         try:
             solid = stack(layers, GRID_MM * mm)
             problems = solid.problems(GRID_MM * mm) if solid else []
@@ -141,7 +155,7 @@ def build(model: m.BuildingModel) -> Building:
             hidden += 1
             continue
         name = f"{KIND_NAMES[kind][0]} {next(counters[kind])}"
-        elements.append(Element(element_id, kind, name, solid))
+        elements.append(Element(element_id, kind, name, solid, openings))
     if not elements:
         raise ProcessingError("model_incomplete", "There are no walls or columns to build.")
 
@@ -210,14 +224,6 @@ def _storey(
         for index, area in zip(going_on, footprints, strict=True):
             walls[index].append(Layer(bottom, top, _solid_parts(area, JOIN_MM * mm)))
         bottom = top
-
-    openings: dict[str, list[m.Opening]] = defaultdict(list)
-    for opening in model.openings:
-        openings[opening.wall_id].append(opening)
-    for index, wall in enumerate(model.walls):
-        gaps = [_gap(model, opening) for opening in openings[wall.id]]
-        if gaps:
-            walls[index] = _with_gaps(walls[index], plan.axes[index], gaps, mm)
     return walls, columns
 
 
@@ -266,35 +272,43 @@ def _apart(shapes: Sequence[Polygon], grid: float) -> list[Polygon | MultiPolygo
     return result
 
 
-@dataclass(frozen=True)
-class _Gap:
-    low: float
-    high: float
-    bottom: float
-    top: float
+def _cut_openings(
+    model: m.BuildingModel, plan: PlanGeometry, walls: list[list[Layer]], mm: float
+) -> list[list[tuple[Cut, Polygon]]]:
+    """Cuts all openings out of `walls`, and returns those of each wall."""
+    openings: dict[str, list[m.Opening]] = defaultdict(list)
+    for opening in model.openings:
+        openings[opening.wall_id].append(opening)
+    result = []
+    for index, wall in enumerate(model.walls):
+        axis = plan.axes[index]
+        cuts = [
+            _cut(model, opening, walls[index][-1].top, JOIN_MM * mm)
+            for opening in openings[wall.id]
+        ]
+        if cuts:
+            walls[index] = _without(walls[index], axis, cuts, mm)
+        result.append([(cut, axis.strip(cut.low, cut.high, axis.half)) for cut in cuts])
+    return result
 
 
-def _gap(model: m.BuildingModel, opening: m.Opening) -> _Gap:
+def _cut(model: m.BuildingModel, opening: m.Opening, height: float, join: float) -> Cut:
+    """A lintel or parapet thinner than `join` would only be a rounding error."""
     bottom, top = opening_span(model, opening)
     assert bottom is not None and top is not None
     half = opening.width / 2.0
-    return _Gap(opening.position - half, opening.position + half, bottom, top)
+    return Cut(
+        opening,
+        opening.position - half,
+        opening.position + half,
+        0.0 if bottom < join else bottom,
+        height if top > height - join else top,
+    )
 
 
-def _with_gaps(layers: list[Layer], axis: Axis, gaps: list[_Gap], mm: float) -> list[Layer]:
+def _without(layers: list[Layer], axis: Axis, gaps: list[Cut], mm: float) -> list[Layer]:
     """Cuts openings through the whole thickness of a wall."""
     join = JOIN_MM * mm
-    height = layers[-1].top
-    # A lintel or parapet thinner than the tolerance would only be a rounding error.
-    gaps = [
-        _Gap(
-            gap.low,
-            gap.high,
-            0.0 if gap.bottom < join else gap.bottom,
-            height if gap.top > height - join else gap.top,
-        )
-        for gap in gaps
-    ]
     corners = shapely.get_coordinates([layer.area for layer in layers])
     # Beyond everything that corners add to the thickness.
     reach = max((abs(axis.locate((x, y))[1]) for x, y in corners.tolist()), default=0.0) + join

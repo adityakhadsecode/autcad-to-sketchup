@@ -1,11 +1,33 @@
 /** 3D model: what the geometry engine built from a building model. The geometry itself is a GLB file. */
 import { z } from "zod";
+import { idSchema, openingKindSchema } from "./model";
 
 export const SOLID_SCHEMA_VERSION = "1.0.0";
 
 /** `wall`: a wall for which the plan does not show whether it is external. */
 export const solidKindSchema = z.enum(["external_wall", "internal_wall", "wall", "column", "slab"]);
 export type SolidKind = z.infer<typeof solidKindSchema>;
+
+/** What the GLB file says about each solid, in the `extras` of its node. */
+export const solidExtrasSchema = z.object({
+  kind: solidKindSchema,
+  /** The element of the building model. Floors are not in the model, so they have none. */
+  id: idSchema.optional(),
+  /** The openings of a wall as they were cut, in the coordinates of its mesh. */
+  openings: z
+    .array(
+      z.object({
+        id: idSchema,
+        kind: openingKindSchema,
+        /** Corners in X and Z, all the way around, as wide as the wall is thick. */
+        corners: z.array(z.tuple([z.number(), z.number()])).length(4),
+        bottom: z.number(),
+        top: z.number(),
+      }),
+    )
+    .optional(),
+});
+export type SolidExtras = z.infer<typeof solidExtrasSchema>;
 
 export const solidSummarySchema = z.object({
   schema_version: z.literal(SOLID_SCHEMA_VERSION),
