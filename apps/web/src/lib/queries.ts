@@ -1,6 +1,6 @@
 "use client";
 
-import type { Job, Project, Unit } from "@planform/shared";
+import type { Job, Project, Roles, Unit } from "@planform/shared";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { api } from "./api";
 
@@ -36,12 +36,11 @@ export const useProject = (id: string) =>
     refetchInterval: ({ state }) => (isActive(state.data?.job ?? null) ? POLL_MS : false),
   });
 
-/** The parsed drawing. The job ID is part of the key because parsing again replaces the document. */
+/** The parsed drawing. A file always gives the same document, so it is loaded once. */
 export const useDrawingIr = (project: Project) =>
   useQuery({
-    queryKey: ["ir", project.id, project.job?.id],
+    queryKey: ["ir", project.id, project.drawing?.id],
     queryFn: ({ signal }) => api.getDrawing(project.id, signal),
-    enabled: project.job?.status === "succeeded",
     staleTime: Infinity,
     // Documents can be tens of megabytes: do not keep them after leaving, and never deep-compare them.
     gcTime: 0,
@@ -62,6 +61,9 @@ function useProjectMutation<T>(id: string, mutationFn: (value: T) => Promise<Pro
 
 export const useConfirmUnit = (id: string) =>
   useProjectMutation(id, (unit: Unit) => api.confirmUnit(id, unit));
+
+export const useDetectAgain = (id: string) =>
+  useProjectMutation(id, (roles: Roles) => api.detectAgain(id, roles));
 
 export const useRenameProject = (id: string) =>
   useProjectMutation(id, (name: string) => api.renameProject(id, name));

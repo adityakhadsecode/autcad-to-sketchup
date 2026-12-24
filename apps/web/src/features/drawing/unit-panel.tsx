@@ -4,17 +4,24 @@ import { type Project, type Unit, type Units, unitSchema } from "@planform/share
 import { useState } from "react";
 import { Button } from "@/components/button";
 import { Icon } from "@/components/icons";
+import { ReplaceDialog } from "@/features/plan/replace-dialog";
 import { UNIT_NAMES, formatNumber } from "@/lib/format";
 import { useConfirmUnit } from "@/lib/queries";
 import { Section } from "./section";
 
 /** Unit of the drawing. When the file leaves it open, the user decides; it is never assumed. */
-export function UnitPanel({ project, units }: { project: Project; units: Units }) {
+export function UnitPanel({ project, units, edited }: {
+  project: Project;
+  units: Units;
+  /** The plan was changed by hand. Another unit means that it is made again. */
+  edited: boolean;
+}) {
   const confirm = useConfirmUnit(project.id);
   const confirmed = project.drawing?.confirmed_unit ?? null;
   const open = units.needs_confirmation && !confirmed;
   const [editing, setEditing] = useState(false);
   const [choice, setChoice] = useState<Unit | null>(null);
+  const [asking, setAsking] = useState(false);
   const current = confirmed ?? units.value;
 
   if (!open && !editing) {
@@ -46,6 +53,13 @@ export function UnitPanel({ project, units }: { project: Project; units: Units }
   const candidates = new Map(units.candidates.map((candidate) => [candidate.unit, candidate]));
   // Without evidence from the file nothing is preselected.
   const selected = choice ?? (units.source === "unknown" ? null : units.value);
+  const save = () => {
+    if (!selected) return;
+    confirm.mutate(selected, {
+      onSuccess: () => setEditing(false),
+      onSettled: () => setAsking(false),
+    });
+  };
   return (
     <Section title={open ? "Confirm the unit" : "Change the unit"}>
       {open && (
@@ -57,7 +71,8 @@ export function UnitPanel({ project, units }: { project: Project; units: Units }
       <form
         onSubmit={(event) => {
           event.preventDefault();
-          if (selected) confirm.mutate(selected, { onSuccess: () => setEditing(false) });
+          if (edited && selected !== current) setAsking(true);
+          else save();
         }}
       >
         <fieldset disabled={confirm.isPending}>
@@ -105,6 +120,11 @@ export function UnitPanel({ project, units }: { project: Project; units: Units }
           )}
         </div>
       </form>
+      {asking && (
+        <ReplaceDialog busy={confirm.isPending} onConfirm={save} onClose={() => setAsking(false)}>
+          In another unit, walls are searched for at a different size.
+        </ReplaceDialog>
+      )}
     </Section>
   );
 }

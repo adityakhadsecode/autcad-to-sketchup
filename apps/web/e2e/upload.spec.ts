@@ -1,21 +1,11 @@
 import { readFile } from "node:fs/promises";
-import { fileURLToPath } from "node:url";
 import { type Page, expect, test } from "@playwright/test";
-
-const sample = (name: string) =>
-  fileURLToPath(new URL(`../../../samples/${name}.dxf`, import.meta.url));
-
-/** Chooses a file. The picker is ready once the size limit has been loaded from the API. */
-async function choose(page: Page, file: Parameters<ReturnType<Page["locator"]>["setInputFiles"]>[0]) {
-  await expect(page.getByRole("button", { name: "Choose file" })).toBeEnabled();
-  await page.getByLabel("Drawing file").setInputFiles(file);
-}
+import { choose, createProject, planReady, sample } from "./support";
 
 async function create(page: Page, name: string) {
-  await page.goto("/projects/new");
-  await choose(page, sample(name));
-  await page.getByRole("button", { name: "Create project" }).click();
-  await expect(page.locator("canvas")).toBeVisible({ timeout: 30_000 });
+  await createProject(page, name);
+  // The plan would open by itself as soon as it is ready.
+  await page.getByRole("button", { name: "Drawing", exact: true }).click();
 }
 
 /** Share of canvas pixels that differ clearly from the background. */
@@ -42,6 +32,7 @@ test("uploads a plan, shows it and lists the project", async ({ page }) => {
   await page.getByRole("button", { name: "Create project" }).click();
 
   await expect(page.getByRole("heading", { name: "Flat 12, first floor" })).toBeVisible();
+  await page.getByRole("button", { name: "Drawing", exact: true }).click();
   await expect(page.getByText("1 drawing unit is 1 mm. Set in the file.")).toBeVisible();
   await expect.poll(() => inkedPixels(page)).toBeGreaterThan(0.005);
 
@@ -164,6 +155,7 @@ test("uploads a large drawing completely", async ({ page }) => {
   const filler = comment.repeat(Math.ceil(12_000_000 / comment.length));
   const content = Buffer.from(plan.slice(0, end) + filler + plan.slice(end));
   await create(page, "apartment");
+  await planReady(page);
   const id = page.url().split("/").at(-1);
   const response = await page.request.put(`/api/projects/${id}/drawing`, {
     headers: { "X-Filename": "large.dxf", "Content-Type": "application/octet-stream" },

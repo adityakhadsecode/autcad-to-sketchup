@@ -528,12 +528,22 @@ def _questions(drawing: ir.DrawingIR, roles: RoleTable, unit: ir.Unit) -> list[m
     in_block: dict[str, Counter[str]] = defaultdict(Counter)
     sizes: dict[str, tuple[float, float]] = {}
     owner: dict[str, str] = {}
+    unplaced: set[str] = set()
+
+    def known(layer: str) -> bool:
+        return roles.layers[layer].role is not None
+
     for entity in drawing.entities:
         on_layer[entity.layer][entity.type] += 1
         if entity.parent in owner:
             in_block[owner[entity.parent]][entity.type] += 1
         if isinstance(entity, ir.Insert):
             owner[entity.id] = entity.block
+            # Says enough: a block on the door layer, or the arrow head of a dimension.
+            outer = owner.get(entity.parent or "")
+            inside = roles.blocks[outer].role is not None if outer else entity.parent is not None
+            if not known(entity.layer) and not inside:
+                unplaced.add(entity.block)
             if entity.extents and entity.block not in sizes:
                 width = (entity.extents.max[0] - entity.extents.min[0]) * metres
                 depth = (entity.extents.max[1] - entity.extents.min[1]) * metres
@@ -543,6 +553,8 @@ def _questions(drawing: ir.DrawingIR, roles: RoleTable, unit: ir.Unit) -> list[m
     for role in sorted(open_roles, key=lambda item: -item.count):
         # Layer 0 is where everything lands that nobody sorted.
         if role.kind == "layer" and role.name == "0":
+            continue
+        if role.kind == "block" and role.name not in unplaced:
             continue
         contents = on_layer[role.name] if role.kind == "layer" else in_block[role.name]
         questions.append(

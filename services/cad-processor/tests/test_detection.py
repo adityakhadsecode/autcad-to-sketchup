@@ -1,6 +1,7 @@
 """From lines to walls, openings and rooms: hand-made cases, then a sample of the evaluation."""
 
 import math
+from collections import Counter
 
 import pytest
 from ezdxf.document import Drawing
@@ -248,6 +249,38 @@ def test_roles_come_from_the_user_then_the_name_then_the_ai(house, parse):
     result = found(drawing, user_roles=user, ai_roles=ai)
     assert result.model.walls == []
     assert {item.name: item.origin for item in result.report.roles}["X-17"] == "user"
+
+
+def test_blocks_that_their_layer_explains_are_not_asked_about(apartment):
+    # Door blocks named after their width on the door layer, and the ticks of dimensions.
+    assert {"D900", "_ARCHTICK"} <= {
+        entity.block for entity in apartment.entities if entity.type == "insert"
+    }
+    result = detect(apartment, m.DetectionOptions(unit="mm"))
+    assert result.questions == []
+    counts = {item.name: item.count for item in result.report.roles if item.kind == "block"}
+    assert counts["_ARCHTICK"] == 0
+    assert counts["D900"] == 3
+
+
+def test_what_the_user_says_about_a_layer_beats_the_names_of_its_blocks(apartment):
+    def kinds(**roles):
+        options = m.DetectionOptions(unit="mm", user_roles=m.Roles(**roles))
+        return Counter(opening.kind for opening in detect(apartment, options).model.openings)
+
+    assert kinds() == {"door": 5, "window": 5}
+    blocks = {
+        entity.block: "window"
+        for entity in apartment.entities
+        if entity.type == "insert" and entity.layer == "A-GLAZ"
+    }
+    assert blocks
+    # The gaps remain, but nothing explains them any more.
+    assert kinds(layers={"A-GLAZ": "furniture"}) == {"door": 5, "opening": 5}
+    # What the user says about a block is more precise than what they say about its layer.
+    assert kinds(layers={"A-GLAZ": "furniture"}, blocks=blocks) == {"door": 5, "window": 5}
+    # A layer for walls can hold doors as well.
+    assert kinds(layers={"A-GLAZ": "wall"})["window"] == 5
 
 
 def test_the_answer_of_the_ai_cannot_add_layers(house, parse):

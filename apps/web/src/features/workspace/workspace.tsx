@@ -61,7 +61,7 @@ export function Workspace({ projectId }: { projectId: string }) {
     <div className="flex h-dvh flex-col">
       <TopBar
         actions={
-          project.job?.status === "succeeded" && (
+          project.drawing?.summary && !isActive(project.job) && (
             <Button size="sm" onClick={() => setReplacing(true)}>
               <Icon name="upload" />
               <span className="hidden sm:inline">Replace drawing</span>
@@ -76,8 +76,8 @@ export function Workspace({ projectId }: { projectId: string }) {
       {replacing && (
         <Dialog title="Replace drawing" onClose={() => setReplacing(false)}>
           <p className="mb-4 text-muted">
-            The new file takes the place of “{project.drawing?.filename}”. A unit you confirmed for the
-            current file is not carried over.
+            The new file takes the place of “{project.drawing?.filename}”. The plan is made again,
+            and neither the unit you confirmed nor your changes are carried over.
           </p>
           <ReplaceDrawing projectId={project.id} onDone={() => setReplacing(false)} />
           <div className="mt-4 border-t border-line pt-4 text-right">
@@ -100,6 +100,8 @@ function Content({ project }: { project: Project }) {
       </Centered>
     );
   }
+  // Once the file has been read, the drawing is worth looking at, whatever happens next.
+  if (job.type === "detect") return <ReadyDrawing project={project} />;
   if (isActive(job)) {
     return (
       <Centered>
@@ -119,7 +121,7 @@ function Content({ project }: { project: Project }) {
 
 function ReadyDrawing({ project }: { project: Project }) {
   const { data: ir, error, refetch, isFetching } = useDrawingIr(project);
-  if (ir) return <DrawingWorkspace key={project.job?.id} project={project} ir={ir} />;
+  if (ir) return <DrawingWorkspace key={project.drawing?.id} project={project} ir={ir} />;
   return (
     <Centered>
       {error ? (

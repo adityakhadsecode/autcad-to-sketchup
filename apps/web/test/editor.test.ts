@@ -1,0 +1,134 @@
+import type { BuildingModel, SavedModel } from "@planform/shared";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { addWall, remove, updateWalls } from "@/features/plan/edit";
+import { PlanEditor } from "@/features/plan/editor";
+import { ApiRequestError } from "@/lib/api";
+import { house } from "./plan";
+
+const RESOLUTION = { walls: [], rooms: [], issues: [] };
+const answer = (revision: number): SavedModel => ({ revision, resolution: { ...RESOLUTION } });
+
+let send: ReturnType<typeof vi.fn<(revision: number, model: BuildingModel) => Promise<SavedModel>>>;
+let editor: PlanEditor;
+const thicker = (thickness: number) => (model: BuildingModel) =>
+  updateWalls(model, new Set(["south"]), { thickness });
+
+beforeEach(() => {
+  vi.useFakeTimers();
+  send = vi.fn(async (revision: number) => answer(revision + 1));
+  editor = new PlanEditor({ revision: 1, edited: false, model: house(), resolution: RESOLUTION }, send);
+});
+afterEach(() => vi.useRealTimers());
+
+describe("saving", () => {
+  it("collects quick changes into one save", async () => {
+    editor.apply(thicker(300));
+    editor.apply(thicker(400));
+    expect(editor.getState().save.state).toBe("pending");
+    await vi.runAllTimersAsync();
+    expect(send).toHaveBeenCalledTimes(1);
+    expect(send.mock.calls[0]![0]).toBe(1);
+    expect(send.mock.calls[0]![1].walls[0]!.thickness).toBe(400);
+    expect(editor.getState()).toMatchObject({ save: { state: "saved" }, edited: true });
+    expect(editor.unsaved).toBe(false);
+  });
+
+  it("saves again when something changed during a save, with the new revision", async () => {
+    editor.apply(thicker(300));
+    send.mockImplementationOnce(async (revision) => {
+      editor.apply(thicker(500));
+      return answer(revision + 1);
+    });
+    await vi.runAllTimersAsync();
+    expect(send.mock.calls.map(([revision, model]) => [revision, model.walls[0]!.thickness])).toEqual([
+      [1, 300],
+      [2, 500],
+    ]);
+    expect(editor.getState().resolvedModel).toBe(editor.getState().model);
+  });
+
+  it("tries again after a lost connection", async () => {
+    send.mockRejectedValueOnce(new ApiRequestError("network_error", "No connection."));
+    editor.apply(thicker(300));
+    await vi.advanceTimersByTimeAsync(700);
+    expect(editor.getState().save).toEqual({ state: "failed", message: "No connection.", retry: true });
+    await vi.runAllTimersAsync();
+    expect(send).toHaveBeenCalledTimes(2);
+    expect(editor.getState().save.state).toBe("saved");
+  });
+
+  it("does not repeat a refused model, but saves the next change", async () => {
+    send.mockRejectedValueOnce(new ApiRequestError("bad_request", "No."));
+    editor.apply(thicker(300));
+    await vi.runAllTimersAsync();
+    expect(send).toHaveBeenCalledTimes(1);
+    expect(editor.getState().save).toMatchObject({ state: "failed", retry: false });
+    editor.apply(thicker(310));
+    await vi.runAllTimersAsync();
+    expect(editor.getState().save.state).toBe("saved");
+  });
+
+  it("stops at a conflict instead of overwriting", async () => {
+    send.mockRejectedValue(new ApiRequestError("conflict", "Changed elsewhere."));
+    editor.apply(thicker(300));
+    await vi.runAllTimersAsync();
+    editor.apply(thicker(301));
+    await vi.runAllTimersAsync();
+    await editor.saveNow();
+    expect(send).toHaveBeenCalledTimes(1);
+    expect(editor.getState().save.state).toBe("conflict");
+    expect(editor.unsaved).toBe(true);
+  });
+});
+
+describe("history", () => {
+  it("undoes and redoes, and saves the result", async () => {
+    const before = editor.getState().model;
+    editor.apply(thicker(300));
+    editor.apply(thicker(400));
+    editor.undo();
+    editor.undo();
+    editor.undo();
+    expect(editor.getState()).toMatchObject({ canUndo: false, canRedo: true });
+    expect(editor.getState().model).toBe(before);
+    expect(editor.unsaved).toBe(false);
+    editor.redo();
+    expect(editor.getState().model.walls[0]!.thickness).toBe(300);
+    editor.apply(thicker(350));
+    expect(editor.getState().canRedo).toBe(false);
+    await vi.runAllTimersAsync();
+    expect(send.mock.lastCall![1].walls[0]!.thickness).toBe(350);
+  });
+
+  it("counts a drag as one change, and nothing when it is cancelled", () => {
+    for (const thickness of [210, 220, 230]) editor.preview(thicker(thickness));
+    expect(editor.getState().model.walls[0]!.thickness).toBe(230);
+    expect(editor.unsaved).toBe(false);
+    editor.endPreview(true);
+    editor.undo();
+    expect(editor.getState().model.walls[0]!.thickness).toBe(200);
+    expect(editor.getState().canUndo).toBe(false);
+
+    editor.preview(thicker(999));
+    editor.endPreview(false);
+    expect(editor.getState().model.walls[0]!.thickness).toBe(200);
+  });
+
+  it("selects what was added and forgets what is gone", () => {
+    const id = editor.insert((model) => addWall(model, { start: [1000, 1000], end: [2000, 1000] }, 100))!;
+    expect([...editor.getState().selection]).toEqual([id]);
+    editor.apply((model) => remove(model, new Set([id])));
+    expect(editor.getState().selection.size).toBe(0);
+    editor.select("south");
+    editor.select("east", true);
+    editor.select("south", true);
+    expect([...editor.getState().selection]).toEqual(["east"]);
+  });
+
+  it("starts with sizes from the plan", () => {
+    expect(editor.getState().settings).toMatchObject({
+      thickness: 200,
+      widths: { door: 900, window: 1200, opening: null },
+    });
+  });
+});

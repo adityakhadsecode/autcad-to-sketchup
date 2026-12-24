@@ -2,15 +2,21 @@
 import {
   type Config,
   type DrawingIR,
+  type BuildingModel,
   type ErrorCode,
+  type ModelDocument,
   type Project,
   type ProjectListItem,
+  type Roles,
+  type SavedModel,
   type Unit,
   apiErrorSchema,
   configSchema,
   drawingIrSchema,
+  modelDocumentSchema,
   projectListSchema,
   projectSchema,
+  savedModelSchema,
 } from "@planform/shared";
 import type { z } from "zod";
 
@@ -127,6 +133,15 @@ export const api = {
 
   confirmUnit: (id: string, unit: Unit): Promise<Project> =>
     requestJson(`/projects/${id}/drawing/unit`, projectSchema, json("PUT", { unit })),
+
+  detectAgain: (id: string, user_roles: Roles): Promise<Project> =>
+    requestJson(`/projects/${id}/detection`, projectSchema, json("POST", { user_roles })),
+
+  getModel: (id: string, signal?: AbortSignal): Promise<ModelDocument> =>
+    requestJson(`/projects/${id}/model`, modelDocumentSchema, { signal }),
+
+  saveModel: (id: string, revision: number, model: BuildingModel): Promise<SavedModel> =>
+    requestJson(`/projects/${id}/model`, savedModelSchema, json("PUT", { revision, model })),
 
   getDrawing: (id: string, signal?: AbortSignal): Promise<DrawingIR> =>
     requestJson(`/projects/${id}/drawing/ir`, drawingIrSchema, { signal }),

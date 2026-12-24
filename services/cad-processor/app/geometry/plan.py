@@ -531,7 +531,6 @@ def _thickness_issues(model: m.BuildingModel) -> list[m.ModelIssue]:
             message=f"{plural(len(missing), 'wall')} drawn as a single line. "
             f"Set {'its' if one else 'their'} thickness.",
             element_ids=[wall.id for wall in missing],
-            location=missing[0].start,
         )
     ]
 

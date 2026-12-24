@@ -34,6 +34,19 @@ describe("Scene", () => {
     expect(scene.visibleExtents(new Set(["NOTES", "WALL"]))).toBeNull();
   });
 
+  it("finds the nearest corner within reach on visible layers", () => {
+    const wall = polyline([[0, 0], [100, 0], [100, 50]]);
+    const note = line([98, 2], [300, 300], "NOTES");
+    const arc = entity("arc", { center: [200, 0], radius: 10, start_angle: 0, end_angle: 90 });
+    const scene = new Scene(drawing([wall, note, arc]));
+    expect(scene.corner([97, 3], 10, none)).toEqual([98, 2]);
+    expect(scene.corner([97, 3], 10, new Set(["NOTES"]))).toEqual([100, 0]);
+    expect(scene.corner([50, 1], 10, none)).toBeNull();
+    const [x, y] = scene.corner([201, 9], 3, none)!;
+    expect(x).toBeCloseTo(200);
+    expect(y).toBeCloseTo(10);
+  });
+
   it("resolves blocks to everything drawn inside them, including nested blocks", () => {
     const insert = (id: string, parent: string | null) =>
       entity("insert", {

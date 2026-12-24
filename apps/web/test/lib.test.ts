@@ -2,7 +2,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { contrast, readableColor } from "@/features/drawing/colors";
 import { checkFile, suggestedName } from "@/features/upload/check-file";
 import { ApiRequestError, api, toRequestError } from "@/lib/api";
-import { formatArea, formatBytes, formatLength } from "@/lib/format";
+import { formatArea, formatBytes, formatLength, lengthInput, parseLength } from "@/lib/format";
 
 describe("format", () => {
   it("adds metres to lengths in other units", () => {
@@ -14,6 +14,31 @@ describe("format", () => {
   it("never invents a unit", () => {
     expect(formatLength(3450, null)).toBe("3,450 units");
     expect(formatArea(100, null)).toBe("100 units²");
+  });
+
+  it.each([
+    ["230", "mm", 230],
+    [" 0.23 m", "mm", 230],
+    ["0,23 m", "mm", 230],
+    ["23cm", "m", 0.23],
+    ["9 in", "in", 9],
+    ["4'-6\"", "in", 54],
+    ["4' 6", "mm", 1371.6],
+    ["4'", "ft", 4],
+    [".5", "m", 0.5],
+    ["1,200", "mm", null], // 1200 or 1.2?
+    ["-5", "mm", null],
+    ["5 apples", "mm", null],
+    ["", "mm", null],
+  ] as const)("reads the length %j in %s", (text, unit, expected) => {
+    const value = parseLength(text, unit);
+    if (expected === null) expect(value).toBeNull();
+    else expect(value).toBeCloseTo(expected, 9);
+  });
+
+  it("writes lengths so that they can be read again", () => {
+    expect(lengthInput(1234.56, "mm")).toBe("1234.6");
+    expect(parseLength(lengthInput(0.23, "m"), "m")).toBe(0.23);
   });
 
   it("converts areas with the square of the scale", () => {

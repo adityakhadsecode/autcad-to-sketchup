@@ -42,6 +42,40 @@ export interface RendererState {
   cursor: Point | null;
 }
 
+/** Where the pointer is, in drawing coordinates. */
+export interface Pointer {
+  point: Point;
+  /** Drawing units per pixel. */
+  pixel: number;
+  shift: boolean;
+  alt: boolean;
+}
+
+/** What an overlay needs for drawing on top of the plan. */
+export interface Frame {
+  context: CanvasRenderingContext2D;
+  view: Viewport;
+  /** Subtracted from the coordinates of paths, which keeps them exact far away from zero. */
+  origin: Point;
+  /** Draws in drawing coordinates, y up. Lengths, line widths included, are in drawing units. */
+  inDrawing: (draw: () => void) => void;
+  toScreen: (point: Point) => Point;
+}
+
+/** Something drawn over the drawing that also takes over clicks. */
+export interface CanvasOverlay {
+  draw(frame: Frame): void;
+  /** Returns whether a drag starts here. Otherwise dragging moves the view. */
+  down(pointer: Pointer): boolean;
+  drag(pointer: Pointer): void;
+  /** The end of a drag. `keep` is false when it was interrupted. */
+  drop(keep: boolean): void;
+  click(pointer: Pointer): void;
+  /** Null when the pointer leaves the canvas. */
+  hover(pointer: Pointer | null): void;
+  cursor(): string;
+}
+
 export class DrawingRenderer {
   private readonly context: CanvasRenderingContext2D;
   private readonly base = document.createElement("canvas");
@@ -70,6 +104,12 @@ export class DrawingRenderer {
   private settleTimer = 0;
   private dragged = 0;
   private fitted = false;
+  private overlay: CanvasOverlay | null = null;
+  /** How strongly the drawing shows below an overlay. */
+  private strength = 1;
+  private omitted: ReadonlySet<string> = new Set();
+  /** The overlay handles the current drag. */
+  private captured = false;
 
   constructor(
     private readonly canvas: HTMLCanvasElement,
@@ -135,6 +175,37 @@ export class DrawingRenderer {
     this.requestFrame();
   }
 
+  /** Lets `overlay` draw on top of the drawing and handle the pointer. */
+  setOverlay(overlay: CanvasOverlay | null): void {
+    if (this.captured) this.overlay?.drop(false);
+    this.captured = false;
+    this.overlay = overlay;
+    this.invalidate();
+    this.setHovered(null);
+    this.canvas.style.cursor = overlay?.cursor() ?? "";
+    this.requestFrame();
+  }
+
+  /**
+   * Sets how strongly the drawing shows below an overlay, from 0 to 1, and which of its texts are left
+   * out because the overlay writes them itself.
+   */
+  setUnderlay(strength: number, omit: ReadonlySet<string>): void {
+    this.strength = strength;
+    this.omitted = omit;
+    this.invalidate();
+  }
+
+  /** Draws the overlay again after its contents changed. */
+  readonly refresh = () => {
+    if (this.overlay) this.canvas.style.cursor = this.overlay.cursor();
+    this.requestFrame();
+  };
+
+  /** The nearest end or corner of a line on a visible layer. */
+  readonly corner = (point: Point, reach: number): Point | null =>
+    this.scene.corner(point, reach, this.hiddenLayers);
+
   /** Shows all visible layers. */
   fit(): void {
     this.show(this.scene.visibleExtents(this.hiddenLayers) ?? this.scene.extents);
@@ -194,6 +265,10 @@ export class DrawingRenderer {
         canvas.setPointerCapture(event.pointerId);
         if (this.pointers.size === 0) this.dragged = 0;
         this.pointers.set(event.pointerId, at(event));
+        if (this.pointers.size > 1) this.release(false);
+        else if (event.button === 0 && this.overlay) {
+          this.captured = this.overlay.down(this.pointerAt(event, at(event)));
+        }
       },
       options,
     );
@@ -203,8 +278,11 @@ export class DrawingRenderer {
       (event) => {
         const position = at(event);
         const previous = this.pointers.get(event.pointerId);
-        if (previous) this.drag(event.pointerId, previous, position);
-        else this.hover(position);
+        if (previous) this.drag(event.pointerId, previous, position, event);
+        else if (this.overlay) {
+          this.overlay.hover(this.pointerAt(event, position));
+          this.refresh();
+        } else this.setHovered(this.pickAt(position));
         this.update({ cursor: toDrawing(this.state.view, position) });
       },
       options,
@@ -218,30 +296,61 @@ export class DrawingRenderer {
           this.pointers.size === 0 &&
           event.button === 0 &&
           this.dragged < CLICK_PIXELS;
-        if (wasClick) this.onSelect(this.pickAt(at(event))?.id ?? null);
+        this.release(!wasClick);
+        if (!wasClick) return;
+        if (this.overlay) this.overlay.click(this.pointerAt(event, at(event)));
+        else this.onSelect(this.pickAt(at(event))?.id ?? null);
       },
       options,
     );
     canvas.addEventListener(
       "pointercancel",
-      (event) => void this.pointers.delete(event.pointerId),
+      (event) => {
+        this.pointers.delete(event.pointerId);
+        this.release(false);
+      },
       options,
     );
     canvas.addEventListener(
       "pointerleave",
       () => {
         this.setHovered(null);
+        this.overlay?.hover(null);
+        this.refresh();
         this.update({ cursor: null });
       },
       options,
     );
   }
 
-  private drag(id: number, previous: Point, position: Point): void {
+  private pointerAt(event: MouseEvent, position: Point): Pointer {
+    const { view } = this.state;
+    return {
+      point: toDrawing(view, position),
+      pixel: 1 / view.scale,
+      shift: event.shiftKey,
+      alt: event.altKey,
+    };
+  }
+
+  /** Ends a drag of the overlay, if there is one. */
+  private release(keep: boolean): void {
+    if (!this.captured) return;
+    this.captured = false;
+    this.overlay?.drop(keep);
+    this.refresh();
+  }
+
+  private drag(id: number, previous: Point, position: Point, event: MouseEvent): void {
     const other = [...this.pointers].find(([key]) => key !== id)?.[1];
     this.dragged += Math.hypot(position[0] - previous[0], position[1] - previous[1]);
     this.pointers.set(id, position);
     if (this.dragged < CLICK_PIXELS) return;
+    if (this.captured) {
+      this.overlay?.drag(this.pointerAt(event, position));
+      this.refresh();
+      return;
+    }
     if (!other) {
       this.pan(position[0] - previous[0], position[1] - previous[1]);
       return;
@@ -258,10 +367,6 @@ export class DrawingRenderer {
   private pickAt(position: Point): Entity | null {
     const { view } = this.state;
     return this.scene.pick(toDrawing(view, position), PICK_PIXELS / view.scale, this.hiddenLayers);
-  }
-
-  private hover(position: Point): void {
-    this.setHovered(this.pickAt(position));
   }
 
   private setHovered(entity: Entity | null): void {
@@ -330,10 +435,29 @@ export class DrawingRenderer {
     if (baseView) {
       const [x, y] = toScreen(view, toDrawing(baseView, [0, 0]));
       const zoom = view.scale / baseView.scale;
+      context.globalAlpha = this.overlay ? this.strength : 1;
       context.drawImage(this.base, x, y, view.width * zoom, view.height * zoom);
+      context.globalAlpha = 1;
     }
-    this.drawHighlight(this.hovered, 1.5, 0.8);
-    this.drawHighlight(this.selected, 2.5, 1);
+    if (this.overlay) {
+      context.save();
+      this.overlay.draw({
+        context,
+        view,
+        origin: this.origin,
+        inDrawing: (draw) => {
+          context.save();
+          this.applyDrawingTransform(context, view);
+          draw();
+          context.restore();
+        },
+        toScreen: (point) => toScreen(view, point),
+      });
+      context.restore();
+    } else {
+      this.drawHighlight(this.hovered, 1.5, 0.8);
+      this.drawHighlight(this.selected, 2.5, 1);
+    }
     this.drawMarkers();
   }
 
@@ -391,6 +515,7 @@ export class DrawingRenderer {
       context.fillRect(x - 0.5, y - 2, 1, 4);
     }
     for (const { entity, color, extents } of this.texts) {
+      if (this.overlay && this.omitted.has(entity.id)) continue;
       const pixels = entity.height * view.scale;
       if (pixels < MIN_BLOCK_PIXELS || this.hiddenLayers.has(entity.layer) || !inView(extents)) continue;
       if (pixels < MIN_TEXT_PIXELS) drawTextBlock(context, view, entity, color);

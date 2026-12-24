@@ -6,7 +6,7 @@ export function StatusBadge({ status }: { status: JobStatus | null }) {
   const [icon, label, color] = {
     none: [<Icon key="i" name="file" />, "No drawing", "text-muted"],
     queued: [<Spinner key="i" />, "Waiting", "text-accent"],
-    processing: [<Spinner key="i" />, "Reading", "text-accent"],
+    processing: [<Spinner key="i" />, "Processing", "text-accent"],
     succeeded: [<Icon key="i" name="check" />, "Ready", "text-ok"],
     failed: [<Icon key="i" name="error" />, "Failed", "text-danger"],
   }[status ?? "none"];

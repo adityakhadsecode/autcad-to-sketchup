@@ -78,6 +78,12 @@ export function FilePicker({ file, onChange, disabled }: Props) {
           {file ? "Choose another file" : "Choose file"}
         </Button>
       </div>
+      {config?.ai_host && (
+        <p className="mt-2 text-sm text-muted">
+          If the name of a layer or block does not tell what it holds, that name and the number of lines,
+          arcs and texts in it are sent to {config.ai_host} to be explained. The drawing itself is not sent.
+        </p>
+      )}
       <div role="alert" className="empty:hidden">
         {(problem || configError) && (
           <p className="mt-2.5 flex gap-2 text-danger">

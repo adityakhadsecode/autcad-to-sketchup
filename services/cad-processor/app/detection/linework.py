@@ -161,7 +161,14 @@ def assign_roles(drawing: ir.DrawingIR, options: m.DetectionOptions) -> RoleTabl
         return m.RoleAssignment(kind=kind, name=name, role=role, origin=origin, count=count)
 
     on_layer = Counter(entity.layer for entity in drawing.entities)
-    uses = Counter(entity.block for entity in drawing.entities if isinstance(entity, ir.Insert))
+    uses: Counter[str] = Counter()
+    # Arrow heads of dimensions are nothing that a user could explain.
+    in_dimension: set[str] = set()
+    for entity in drawing.entities:
+        if isinstance(entity, ir.Dimension) or entity.parent in in_dimension:
+            in_dimension.add(entity.id)
+        if isinstance(entity, ir.Insert):
+            uses[entity.block] += entity.id not in in_dimension
     return RoleTable(
         layers={
             layer.name: decide("layer", layer.name, layer.category_hint, on_layer[layer.name])
@@ -245,11 +252,21 @@ class _Context:
         depth = (insert.extents.max[1] - insert.extents.min[1]) * self._scale.mm_per_unit
         return min(width, depth) < PLAN_BLOCK_MM
 
+    def _said(self, layer_name: str) -> m.Role | None:
+        """What the user said about a layer, if that also goes for the blocks on it.
+
+        It does, except for walls: a door block on a layer for walls is still a door.
+        """
+        layer = self._roles.layers.get(layer_name)
+        return layer.role if layer and layer.origin == "user" and layer.role != "wall" else None
+
     def block_role(self, insert: ir.Insert) -> m.Role | None:
         assignment = self._roles.blocks[insert.block]
-        if assignment.origin == "user" or (
-            assignment.role in ELEMENT_ROLES and self._small(insert)
-        ):
+        if assignment.origin == "user":
+            return assignment.role
+        if said := self._said(insert.layer):
+            return said
+        if assignment.role in ELEMENT_ROLES and self._small(insert):
             return assignment.role
         layer = self._roles.layers.get(insert.layer)
         return layer.role if layer else None
@@ -264,10 +281,16 @@ class _Context:
         chain = self._chain(entity.parent)
         layer = self._roles.layers.get(entity.layer)
         role = layer.role if layer else None
+        said = self._said(entity.layer)
         for insert in chain:
             assignment = self._roles.blocks[insert.block]
             if assignment.origin == "user":
                 role = assignment.role
+                break
+            if said:
+                continue
+            if self._small(insert) and (on_layer := self._said(insert.layer)):
+                role = on_layer
                 break
             own_layer = role in ELEMENT_ROLES and entity.layer != insert.layer
             if assignment.role in ELEMENT_ROLES and self._small(insert) and not own_layer:

@@ -1,0 +1,454 @@
+/**
+ * Changes to a building model. Pure functions: they return a new model, and the same object when nothing
+ * can be changed. Whatever a person touches is marked as theirs.
+ */
+import {
+  type BuildingModel,
+  type Column,
+  type ElementSource,
+  type Heights,
+  MM_PER_UNIT,
+  type Opening,
+  type OpeningKind,
+  type Point,
+  type Room,
+  type Stair,
+  type Wall,
+} from "@planform/shared";
+import { distance } from "@/features/drawing/geometry";
+import {
+  type Ends,
+  add,
+  along,
+  beside,
+  crossing,
+  direction,
+  dot,
+  isParallel,
+  leftOf,
+  lengthOf,
+  pointAt,
+  scaled,
+} from "./lines";
+
+export type Side = "start" | "end";
+export type ModelElement =
+  | { kind: "wall"; element: Wall }
+  | { kind: "opening"; element: Opening }
+  | { kind: "column"; element: Column }
+  | { kind: "stair"; element: Stair }
+  | { kind: "room"; element: Room };
+export type ElementKind = ModelElement["kind"];
+
+// --- Lookup ----------------------------------------------------------------------------------------
+
+const indexes = new WeakMap<BuildingModel, Map<string, ModelElement>>();
+
+/** All elements by ID. Kept per model, which never changes in place. */
+export function elementsOf(model: BuildingModel): ReadonlyMap<string, ModelElement> {
+  let index = indexes.get(model);
+  if (!index) {
+    index = new Map();
+    for (const element of model.walls) index.set(element.id, { kind: "wall", element });
+    for (const element of model.openings) index.set(element.id, { kind: "opening", element });
+    for (const element of model.columns) index.set(element.id, { kind: "column", element });
+    for (const element of model.stairs) index.set(element.id, { kind: "stair", element });
+    for (const element of model.rooms) index.set(element.id, { kind: "room", element });
+    indexes.set(model, index);
+  }
+  return index;
+}
+
+export function findWall(model: BuildingModel, id: string): Wall | null {
+  const found = elementsOf(model).get(id);
+  return found?.kind === "wall" ? found.element : null;
+}
+
+/** One millimetre, in drawing units. Closer points count as the same. */
+export const tolerance = (model: BuildingModel) => 1 / MM_PER_UNIT[model.unit];
+
+/** Dragged elements move in these steps: a millimetre, or an eighth of an inch. */
+export const dragStep = ({ unit }: BuildingModel) =>
+  (["in", "ft", "yd"].includes(unit) ? MM_PER_UNIT.in / 8 : 1) / MM_PER_UNIT[unit];
+
+/** The thickness that the largest length of walls has, or null when none is known. */
+export function commonThickness(model: BuildingModel): number | null {
+  const lengths = new Map<number, number>();
+  for (const wall of model.walls) {
+    if (wall.thickness === null) continue;
+    lengths.set(wall.thickness, (lengths.get(wall.thickness) ?? 0) + lengthOf(wall));
+  }
+  return [...lengths].sort((a, b) => b[1] - a[1])[0]?.[0] ?? null;
+}
+
+/** The width in the middle of all openings of this kind, or null when there are none. */
+export function commonWidth(model: BuildingModel, kind: OpeningKind): number | null {
+  const widths = model.openings
+    .filter((opening) => opening.kind === kind)
+    .map((opening) => opening.width)
+    .sort((a, b) => a - b);
+  return widths[Math.floor(widths.length / 2)] ?? null;
+}
+
+// --- Values ----------------------------------------------------------------------------------------
+
+const BY_USER: ElementSource = { method: "user", confidence: 1, entity_ids: [], evidence: [] };
+
+const touched = <T extends { source: ElementSource }>(element: T): T => ({
+  ...element,
+  source: { ...element.source, method: "user", confidence: 1 },
+});
+
+type Collections = Pick<BuildingModel, "walls" | "openings" | "columns" | "stairs" | "rooms">;
+
+function patch<K extends keyof Collections>(
+  model: BuildingModel,
+  key: K,
+  ids: ReadonlySet<string>,
+  change: Partial<Collections[K][number]>,
+): BuildingModel {
+  const list = model[key] as Collections[K][number][];
+  if (!list.some(({ id }) => ids.has(id))) return model;
+  return {
+    ...model,
+    [key]: list.map((item) => (ids.has(item.id) ? touched({ ...item, ...change }) : item)),
+  };
+}
+
+export const updateWalls = (
+  model: BuildingModel,
+  ids: ReadonlySet<string>,
+  change: Partial<Pick<Wall, "thickness" | "height" | "classification">>,
+) => patch(model, "walls", ids, change);
+
+export const updateOpenings = (
+  model: BuildingModel,
+  ids: ReadonlySet<string>,
+  change: Partial<Omit<Opening, "id" | "source" | "wall_id">>,
+) =>
+  patch(model, "openings", ids, {
+    ...change,
+    // Only doors swing.
+    ...(change.kind && change.kind !== "door" && { swing: null }),
+    ...(change.position !== undefined && { position: Math.max(0, change.position) }),
+  });
+
+export const updateColumn = (model: BuildingModel, id: string, change: Partial<Pick<Column, "shape" | "height">>) =>
+  patch(model, "columns", new Set([id]), change);
+
+export const updateRoom = (model: BuildingModel, id: string, change: Partial<Pick<Room, "name" | "anchor">>) =>
+  patch(model, "rooms", new Set([id]), change);
+
+export const setHeights = (model: BuildingModel, change: Partial<Heights>): BuildingModel => ({
+  ...model,
+  heights: { ...model.heights, ...change },
+});
+
+/** Marks elements as checked by a person, without changing them. */
+export function approve(model: BuildingModel, ids: ReadonlySet<string>): BuildingModel {
+  let result = model;
+  for (const key of ["walls", "openings", "columns", "stairs", "rooms"] as const) {
+    result = patch(result, key, ids, {});
+  }
+  return result;
+}
+
+/** Removes elements. The openings of a removed wall go with it. */
+export function remove(model: BuildingModel, ids: ReadonlySet<string>): BuildingModel {
+  const keep = ({ id }: { id: string }) => !ids.has(id);
+  return {
+    ...model,
+    walls: model.walls.filter(keep),
+    openings: model.openings.filter((opening) => keep(opening) && !ids.has(opening.wall_id)),
+    columns: model.columns.filter(keep),
+    stairs: model.stairs.filter(keep),
+    rooms: model.rooms.filter(keep),
+  };
+}
+
+// --- Moving walls ----------------------------------------------------------------------------------
+
+const other = (side: Side): Side => (side === "start" ? "end" : "start");
+
+/** Whether `point` lies on the wall, but not at one of its ends. */
+function isInside(line: Ends, point: Point, near: number): boolean {
+  const position = along(line, point);
+  return Math.abs(beside(line, point)) <= near && position > near && position < lengthOf(line) - near;
+}
+
+/**
+ * Gives walls new ends. Walls that end on the side of a changed wall follow it, and openings stay where
+ * they are in the plan. Returns null when a wall would vanish.
+ */
+function reshape(model: BuildingModel, changes: ReadonlyMap<string, Ends>): BuildingModel | null {
+  const near = tolerance(model);
+  const all = new Map(changes);
+  for (const wall of model.walls) {
+    if (changes.has(wall.id)) continue;
+    const ends: Ends = { start: wall.start, end: wall.end };
+    for (const side of ["start", "end"] as const) {
+      for (const [id, changed] of changes) {
+        const before = findWall(model, id);
+        if (!before || !isInside(before, wall[side], near)) continue;
+        const follow = crossing(wall, changed) ?? pointAt(changed, along(changed, wall[side]));
+        if (distance(follow, wall[side]) > near / 1000) ends[side] = follow;
+      }
+    }
+    if (ends.start === wall.start && ends.end === wall.end) continue;
+    if (dot(direction(ends), direction(wall)) < 0.5) return null;
+    all.set(wall.id, ends);
+  }
+  for (const ends of all.values()) if (lengthOf(ends) <= near) return null;
+
+  return {
+    ...model,
+    walls: model.walls.map((wall) => {
+      const ends = all.get(wall.id);
+      if (!ends) return wall;
+      // Walls that only follow keep saying how they were found.
+      return changes.has(wall.id) ? touched({ ...wall, ...ends }) : { ...wall, ...ends };
+    }),
+    openings: model.openings.map((opening) => {
+      const ends = all.get(opening.wall_id);
+      const wall = ends && findWall(model, opening.wall_id);
+      if (!ends || !wall) return opening;
+      const position = along(ends, pointAt(wall, opening.position));
+      return { ...opening, position: Math.max(0, position) };
+    }),
+  };
+}
+
+/** The ends of other walls at `point`. */
+function endsAt(model: BuildingModel, point: Point, except: ReadonlySet<string>): { wall: Wall; side: Side }[] {
+  const near = tolerance(model);
+  return model.walls.flatMap((wall) =>
+    except.has(wall.id)
+      ? []
+      : (["start", "end"] as const)
+          .filter((side) => distance(wall[side], point) <= near)
+          .map((side) => ({ wall, side })),
+  );
+}
+
+/** Moves one end of a wall. Walls that meet there come along, unless `alone`. */
+export function moveWallEnd(
+  model: BuildingModel,
+  id: string,
+  side: Side,
+  target: Point,
+  alone = false,
+): BuildingModel {
+  const wall = findWall(model, id);
+  if (!wall) return model;
+  const changes = new Map<string, Ends>([[id, { start: wall.start, end: wall.end, [side]: target }]]);
+  for (const neighbour of alone ? [] : endsAt(model, wall[side], new Set([id]))) {
+    const { start, end } = neighbour.wall;
+    changes.set(neighbour.wall.id, { start, end, [neighbour.side]: target });
+  }
+  return reshape(model, changes) ?? model;
+}
+
+/** The wall together with those that continue it in a straight line. */
+function straightRun(model: BuildingModel, wall: Wall): Set<string> {
+  const run = new Set([wall.id]);
+  const open: Wall[] = [wall];
+  for (let current = open.pop(); current; current = open.pop()) {
+    for (const side of ["start", "end"] as const) {
+      for (const next of endsAt(model, current[side], run)) {
+        if (!isParallel(next.wall, wall)) continue;
+        run.add(next.wall.id);
+        open.push(next.wall);
+      }
+    }
+  }
+  return run;
+}
+
+/**
+ * Moves walls of one straight line sideways, to the left when `offset` is positive. Walls that they meet
+ * become longer or shorter, but keep their direction.
+ */
+export function offsetWalls(model: BuildingModel, ids: ReadonlySet<string>, offset: number): BuildingModel {
+  const walls = model.walls.filter((wall) => ids.has(wall.id));
+  const [first] = walls;
+  if (!first || !offset) return model;
+  const near = tolerance(model);
+  const shift = scaled(leftOf(direction(first)), offset);
+  const line: Ends = { start: add(first.start, shift), end: add(first.end, shift) };
+
+  const changes = new Map<string, Ends>();
+  const set = (wall: Wall, side: Side, point: Point) => {
+    const { start, end } = changes.get(wall.id) ?? wall;
+    changes.set(wall.id, { start, end, [side]: point });
+  };
+  for (const wall of walls) {
+    for (const side of ["start", "end"] as const) {
+      const point = wall[side];
+      const others = endsAt(model, point, ids);
+      const carriers = others.filter((item) => !isParallel(item.wall, line));
+      const place = (carrier: Ends) => crossing(carrier, line) ?? add(point, shift);
+      const [only] = carriers;
+      if (!only) {
+        const through = model.walls.find(
+          (item) => !ids.has(item.id) && !isParallel(item, line) && isInside(item, point, near),
+        );
+        set(wall, side, through ? place(through) : add(point, shift));
+        continue;
+      }
+      const inside = carriers.find((item) => isInside(item.wall, place(item.wall), near));
+      const target = place((inside ?? only).wall);
+      set(wall, side, target);
+      // A wall that nothing else holds in place moves its end. Otherwise it only grows.
+      if (others.length === 1 || !inside) set(only.wall, only.side, target);
+    }
+  }
+  for (const [id, ends] of changes) {
+    const before = findWall(model, id)!;
+    if (dot(direction(ends), direction(before)) < 0.5) return model;
+  }
+  return reshape(model, changes) ?? model;
+}
+
+/**
+ * Gives a wall a length by moving one of its ends. The wall that crosses it there moves along in parallel,
+ * so a room keeps its square corners.
+ */
+export function setWallLength(model: BuildingModel, id: string, length: number, moving: Side): BuildingModel {
+  const wall = findWall(model, id);
+  if (!wall || !(length > 0)) return model;
+  const fixed = wall[other(moving)];
+  const target = add(fixed, scaled(direction({ start: fixed, end: wall[moving] }), length));
+  const near = tolerance(model);
+  const across =
+    endsAt(model, wall[moving], new Set([id])).find((item) => !isParallel(item.wall, wall))?.wall ??
+    model.walls.find((item) => item.id !== id && !isParallel(item, wall) && isInside(item, wall[moving], near));
+  if (!across) return moveWallEnd(model, id, moving, target);
+  return offsetWalls(model, straightRun(model, across), beside(across, target));
+}
+
+/** Moves a column, a stair or the name of a room. */
+export function moveElement(model: BuildingModel, id: string, by: Point): BuildingModel {
+  const found = elementsOf(model).get(id);
+  const moved = (point: Point) => add(point, by);
+  switch (found?.kind) {
+    case "column": {
+      const { shape } = found.element;
+      return updateColumn(model, id, {
+        shape:
+          shape.type === "circle"
+            ? { ...shape, center: moved(shape.center) }
+            : { ...shape, points: shape.points.map(moved) },
+      });
+    }
+    case "stair":
+      return patch(model, "stairs", new Set([id]), { outline: found.element.outline.map(moved) });
+    case "room":
+      return updateRoom(model, id, { anchor: moved(found.element.anchor) });
+    default:
+      return model;
+  }
+}
+
+// --- New elements ----------------------------------------------------------------------------------
+
+const newId = (kind: ElementKind) => `${kind}-${crypto.randomUUID().slice(0, 13)}`;
+
+/** Adds an element and returns its ID as well, so that it can be selected. */
+export type Added = { model: BuildingModel; id: string };
+
+/**
+ * Adds a wall. Where it ends within the thickness of another wall, both are made to meet on their centre
+ * lines, because people draw along the faces they see.
+ */
+export function addWall(model: BuildingModel, line: Ends, thickness: number | null): Added | null {
+  const near = tolerance(model);
+  if (lengthOf(line) <= near) return null;
+  const ends: Ends = { ...line };
+  const joined = new Map<string, Ends>();
+  for (const side of ["start", "end"] as const) {
+    let best: { point: Point; away: number; wall: Wall; corner: Side | null } | null = null;
+    for (const wall of model.walls) {
+      const reach = ((thickness ?? 0) + (wall.thickness ?? 0)) * 0.75 + near;
+      const point = crossing(line, wall);
+      if (!point || distance(point, line[side]) > reach) continue;
+      const position = along(wall, point);
+      if (position < -reach || position > lengthOf(wall) + reach) continue;
+      const corner =
+        distance(point, wall.start) <= reach ? "start" : distance(point, wall.end) <= reach ? "end" : null;
+      const away = distance(point, line[side]);
+      if (!best || away < best.away) best = { point, away, wall, corner };
+    }
+    if (!best) continue;
+    const { wall, corner, point } = best;
+    if (corner && endsAt(model, wall[corner], new Set([wall.id])).length > 0) {
+      // An existing corner stays where it is.
+      if (Math.abs(beside(line, wall[corner])) <= near) ends[side] = wall[corner];
+      else ends[side] = point;
+      continue;
+    }
+    ends[side] = point;
+    if (corner && !isInside(wall, point, near)) {
+      const { start, end } = joined.get(wall.id) ?? wall;
+      joined.set(wall.id, { start, end, [corner]: point });
+    }
+  }
+  if (dot(direction(ends), direction(line)) < 0.5 || lengthOf(ends) <= near) return null;
+  const base = joined.size ? (reshape(model, joined) ?? model) : model;
+  const id = newId("wall");
+  const wall: Wall = {
+    id,
+    ...ends,
+    thickness,
+    height: null,
+    classification: null,
+    source: BY_USER,
+  };
+  return { model: { ...base, walls: [...base.walls, wall] }, id };
+}
+
+/** Keeps an opening within its wall, if it fits at all. */
+export const fitPosition = (wall: Wall, position: number, width: number) =>
+  Math.max(width / 2, Math.min(lengthOf(wall) - width / 2, position));
+
+export function addOpening(
+  model: BuildingModel,
+  kind: OpeningKind,
+  wallId: string,
+  position: number,
+  width: number,
+): Added | null {
+  const wall = findWall(model, wallId);
+  if (!wall || width > lengthOf(wall)) return null;
+  const id = newId("opening");
+  const opening: Opening = {
+    id,
+    kind,
+    wall_id: wallId,
+    position: fitPosition(wall, position, width),
+    width,
+    height: null,
+    sill: null,
+    swing: kind === "door" ? { hinge: "start", side: "left" } : null,
+    source: BY_USER,
+  };
+  return { model: { ...model, openings: [...model.openings, opening] }, id };
+}
+
+export function addColumn(model: BuildingModel, shape: Column["shape"]): Added {
+  const id = newId("column");
+  const column: Column = { id, shape, height: null, source: BY_USER };
+  return { model: { ...model, columns: [...model.columns, column] }, id };
+}
+
+export function addStair(model: BuildingModel, outline: Point[]): Added {
+  const id = newId("stair");
+  const stair: Stair = { id, outline, step_lines: null, source: BY_USER };
+  return { model: { ...model, stairs: [...model.stairs, stair] }, id };
+}
+
+export function addRoom(model: BuildingModel, name: string, anchor: Point): Added {
+  const id = newId("room");
+  const room: Room = { id, name, anchor, source: BY_USER };
+  return { model: { ...model, rooms: [...model.rooms, room] }, id };
+}
+

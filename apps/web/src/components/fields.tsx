@@ -1,0 +1,162 @@
+"use client";
+
+import type { Unit } from "@planform/shared";
+import { type ComponentProps, useId, useRef, useState } from "react";
+import { lengthInput, parseLength } from "@/lib/format";
+
+const CONTROL =
+  "h-8 w-full min-w-0 rounded-sm border bg-canvas px-2 text-sm tabular-nums placeholder:text-faint disabled:opacity-60";
+
+/** A label with its control next to it, and an optional explanation below. */
+export function Field({ label, htmlFor, hint, children }: {
+  label: string;
+  htmlFor: string;
+  hint?: React.ReactNode;
+  children: React.ReactNode;
+}) {
+  return (
+    <div className="grid grid-cols-[6.5rem_minmax(0,1fr)] items-center gap-x-3 py-1">
+      <label htmlFor={htmlFor} className="text-sm text-muted">
+        {label}
+      </label>
+      {children}
+      {hint && <p className="col-start-2 mt-0.5 text-xs text-muted">{hint}</p>}
+    </div>
+  );
+}
+
+interface LengthFieldProps {
+  label: string;
+  /** Null shows `empty` instead of a number. */
+  value: number | null;
+  unit: Unit;
+  /** What it means that there is no value. Without it, the field cannot be cleared. */
+  empty?: string;
+  allowZero?: boolean;
+  hint?: React.ReactNode;
+  onChange: (value: number | null) => void;
+}
+
+/** A length in drawing units. Other units can be typed as well, for example "9 in" or "0.23 m". */
+export function LengthField({ label, value, unit, empty, allowZero = false, hint, onChange }: LengthFieldProps) {
+  const id = useId();
+  const [draft, setDraft] = useState<string | null>(null);
+  const dropped = useRef(false);
+  const shown = value === null ? "" : lengthInput(value, unit);
+  const problem = draft === null ? null : problemWith(draft, unit, empty !== undefined, allowZero);
+
+  const commit = () => {
+    if (draft === null || problem) return;
+    setDraft(null);
+    // Comparing the text keeps decimals that the field does not show.
+    if (draft.trim() !== shown) onChange(draft.trim() ? parseLength(draft, unit) : null);
+  };
+
+  return (
+    <Field
+      label={label}
+      htmlFor={id}
+      hint={problem ? <span role="alert" className="text-danger">{problem}</span> : hint}
+    >
+      <span className="relative">
+        <input
+          id={id}
+          value={draft ?? shown}
+          placeholder={empty}
+          inputMode="decimal"
+          autoComplete="off"
+          aria-invalid={problem !== null}
+          onChange={(event) => setDraft(event.target.value)}
+          onFocus={(event) => event.target.select()}
+          onBlur={() => {
+            if (!dropped.current) commit();
+            dropped.current = false;
+            // A value that cannot be used is dropped, not kept in secret.
+            setDraft(null);
+          }}
+          onKeyDown={(event) => {
+            if (event.key === "Enter") commit();
+            if (event.key === "Escape") {
+              // Leaves the field without a change. The next Esc is for the plan.
+              event.stopPropagation();
+              dropped.current = true;
+              event.currentTarget.blur();
+            }
+          }}
+          className={`${CONTROL} pr-9 ${problem ? "border-danger" : "border-edge"}`}
+        />
+        <span aria-hidden="true" className="pointer-events-none absolute inset-y-0 right-2 text-sm leading-8 text-faint">
+          {unit}
+        </span>
+      </span>
+    </Field>
+  );
+}
+
+function problemWith(text: string, unit: Unit, optional: boolean, allowZero: boolean): string | null {
+  if (!text.trim()) return optional ? null : "Enter a length.";
+  const value = parseLength(text, unit);
+  if (value === null) return /\d,\d{3}/.test(text) ? "Write it without the comma." : `Enter a length, such as 100 ${unit}.`;
+  return value > 0 || allowZero ? null : "Enter a length above 0.";
+}
+
+export function SelectField({ label, hint, className = "", ...props }: {
+  label: string;
+  hint?: React.ReactNode;
+} & ComponentProps<"select">) {
+  const id = useId();
+  return (
+    <Field label={label} htmlFor={id} hint={hint}>
+      <select id={id} className={`${CONTROL} border-edge ${className}`} {...props} />
+    </Field>
+  );
+}
+
+/** A small set of choices that are all visible. */
+export function ChoiceField<T extends string>({ label, value, options, onChange }: {
+  label: string;
+  value: T | null;
+  options: readonly { value: T; label: string }[];
+  onChange: (value: T) => void;
+}) {
+  const id = useId();
+  return (
+    <div className="grid grid-cols-[6.5rem_minmax(0,1fr)] items-center gap-x-3 py-1">
+      <span id={id} className="text-sm text-muted">
+        {label}
+      </span>
+      <Choice labelledBy={id} value={value} options={options} onChange={onChange} />
+    </div>
+  );
+}
+
+export function Choice<T extends string>({ label, labelledBy, value, options, onChange }: {
+  label?: string;
+  labelledBy?: string;
+  value: T | null;
+  options: readonly { value: T; label: string }[];
+  onChange: (value: T) => void;
+}) {
+  return (
+    <span
+      role="group"
+      aria-label={label}
+      aria-labelledby={labelledBy}
+      className="flex min-w-0 divide-x divide-edge overflow-hidden rounded-sm border border-edge"
+    >
+      {options.map((option) => (
+        <button
+          key={option.value}
+          type="button"
+          aria-pressed={option.value === value}
+          onClick={() => onChange(option.value)}
+          className={`h-7.5 min-w-0 flex-1 truncate px-2 text-sm focus-visible:-outline-offset-2 ${
+            option.value === value ? "bg-action text-white" : "text-muted hover:bg-raised hover:text-ink"
+          }`}
+        >
+          {option.label}
+        </button>
+      ))}
+    </span>
+  );
+}

@@ -25,7 +25,7 @@ export async function addDrawing(
   projectId: string,
   drawing: Pick<DrawingRow, "id" | "filename" | "size_bytes" | "sha256" | "source_key">,
 ): Promise<void> {
-  await startJob(env, "parse", projectId, drawing.id, [
+  await startJob(env, "parse", drawing.id, [
     env.DB.prepare(
       `INSERT INTO drawings (id, project_id, filename, format, size_bytes, sha256, source_key, uploaded_at)
        VALUES (?, ?, ?, 'dxf', ?, ?, ?, ?)`,
@@ -38,6 +38,10 @@ export async function addDrawing(
       drawing.source_key,
       now(),
     ),
+    env.DB.prepare("UPDATE projects SET current_drawing_id = ? WHERE id = ?").bind(
+      drawing.id,
+      projectId,
+    ),
   ]);
 }
 
@@ -45,7 +49,7 @@ export async function addDrawing(
 export async function restartParse(env: Env, userId: string, projectId: string): Promise<void> {
   const drawing = await currentDrawing(env, userId, projectId);
   await assertIdle(env, drawing.id);
-  await startJob(env, "parse", projectId, drawing.id);
+  await startJob(env, "parse", drawing.id);
 }
 
 /** Stores the unit. Detection measures in it, so it starts, or starts again, when the unit changes. */
@@ -68,7 +72,7 @@ export async function confirmUnit(env: Env, userId: string, projectId: string, u
     return;
   }
   await assertIdle(env, drawing.id);
-  await startJob(env, "detect", projectId, drawing.id, [store]);
+  await startJob(env, "detect", drawing.id, [store]);
 }
 
 /** Looks for walls again, with what the user says about layers and blocks. */
@@ -84,7 +88,7 @@ export async function restartDetection(
     throw new ApiError("conflict", "Confirm the unit of the drawing first.");
   }
   await assertIdle(env, drawing.id);
-  await startJob(env, "detect", projectId, drawing.id, [
+  await startJob(env, "detect", drawing.id, [
     env.DB.prepare("UPDATE drawings SET user_roles = ? WHERE id = ?").bind(
       JSON.stringify(roles),
       drawing.id,
@@ -107,36 +111,41 @@ async function assertIdle(env: Env, drawingId: string): Promise<void> {
   }
 }
 
-/** Creates a job, makes it the current one of the project and queues it. */
+/**
+ * Creates a job for the current drawing of a project and queues it. `first` runs in the same
+ * transaction, and its results are returned. Without that drawing, no job is created.
+ */
 export async function startJob(
   env: Env,
   type: JobType,
-  projectId: string,
   drawingId: string,
   first: D1PreparedStatement[] = [],
-): Promise<void> {
+): Promise<D1Result[]> {
   const jobId = crypto.randomUUID();
   const at = now();
-  await env.DB.batch([
+  const results = await env.DB.batch([
     ...first,
     env.DB.prepare(
-      "INSERT INTO jobs (id, drawing_id, type, status, created_at) VALUES (?, ?, ?, 'queued', ?)",
-    ).bind(jobId, drawingId, type, at),
+      `INSERT INTO jobs (id, drawing_id, type, status, created_at)
+       SELECT ?, current_drawing_id, ?, 'queued', ? FROM projects WHERE current_drawing_id = ?`,
+    ).bind(jobId, type, at, drawingId),
+    eventStatement(env, jobId, "info", "Waiting to be processed."),
     env.DB.prepare(
-      "INSERT INTO job_events (job_id, at, level, message) VALUES (?, ?, 'info', 'Waiting to be processed.')",
-    ).bind(jobId, at),
-    env.DB.prepare(
-      "UPDATE projects SET current_drawing_id = ?, current_job_id = ?, updated_at = ? WHERE id = ?",
-    ).bind(drawingId, jobId, at, projectId),
+      `UPDATE projects SET current_job_id = ?, updated_at = ?
+       WHERE current_drawing_id = ?`,
+    ).bind(jobId, at, drawingId),
   ]);
-  try {
-    await env.JOBS.send({ job_id: jobId });
-  } catch (error) {
-    // The file is safe. Fail the job so the user can start it again instead of waiting for nothing.
-    const message = "Processing could not be started. Try again in a moment.";
-    await failJob(env, jobId, "enqueue_failed", message);
-    throw new ApiError("enqueue_failed", message);
+  if (results[first.length]?.meta.changes) {
+    try {
+      await env.JOBS.send({ job_id: jobId });
+    } catch {
+      // The file is safe. Fail the job so the user can start it again instead of waiting for nothing.
+      const message = "Processing could not be started. Try again in a moment.";
+      await failJob(env, jobId, "enqueue_failed", message);
+      throw new ApiError("enqueue_failed", message);
+    }
   }
+  return results.slice(0, first.length);
 }
 
 // --- Job state, used by the queue consumers ---
@@ -171,16 +180,12 @@ export async function claimJob(env: Env, jobId: string): Promise<ClaimedJob | nu
 
 /** The statements that end a job well, to be run together with those that store its result. */
 export function finishJob(env: Env, jobId: string, message: string): D1PreparedStatement[] {
-  // Selecting from `jobs` makes both do nothing when the project was deleted in the meantime.
   return [
     env.DB.prepare("UPDATE jobs SET status = 'succeeded', finished_at = ? WHERE id = ?").bind(
       now(),
       jobId,
     ),
-    env.DB.prepare(
-      `INSERT INTO job_events (job_id, at, level, message)
-       SELECT id, ?, 'info', ? FROM jobs WHERE id = ?`,
-    ).bind(now(), message, jobId),
+    eventStatement(env, jobId, "info", message),
   ];
 }
 
@@ -208,16 +213,18 @@ export async function failJob(
   if (meta.changes) await addEvent(env, jobId, "error", message);
 }
 
+/** Does nothing when the job was deleted in the meantime. */
+const eventStatement = (env: Env, jobId: string, level: JobEvent["level"], message: string) =>
+  env.DB.prepare(
+    `INSERT INTO job_events (job_id, at, level, message)
+     SELECT id, ?, ?, ? FROM jobs WHERE id = ?`,
+  ).bind(now(), level, message, jobId);
+
 export async function addEvent(
   env: Env,
   jobId: string,
   level: JobEvent["level"],
   message: string,
 ): Promise<void> {
-  await env.DB.prepare(
-    `INSERT INTO job_events (job_id, at, level, message)
-     SELECT id, ?, ?, ? FROM jobs WHERE id = ?`,
-  )
-    .bind(now(), level, message, jobId)
-    .run();
+  await eventStatement(env, jobId, level, message).run();
 }

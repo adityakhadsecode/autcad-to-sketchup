@@ -93,7 +93,7 @@ export function mergeExtents(a: Extents | null, b: Extents | null): Extents | nu
   return pointsExtents([a.min, a.max, b.min, b.max]);
 }
 
-const arcPoint = ({ center, radius }: Arc, angle: number): Point => [
+export const arcPoint = ({ center, radius }: Arc, angle: number): Point => [
   center[0] + radius * Math.cos(angle),
   center[1] + radius * Math.sin(angle),
 ];

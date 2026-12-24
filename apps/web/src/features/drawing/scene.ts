@@ -1,7 +1,7 @@
 /** Read-only index of a parsed drawing: lookup by ID, extents, block contents and picking. */
 import type { DrawingIR, Entity, EntityType, Extents, Point } from "@planform/shared";
 import Flatbush from "flatbush";
-import { distanceTo, entityExtents, mergeExtents } from "./geometry";
+import { arcPoint, distance, distanceTo, entityArc, entityExtents, mergeExtents } from "./geometry";
 
 /** Containers are drawn through the entities expanded from them. */
 export const isContainer = (entity: Entity) =>
@@ -89,5 +89,35 @@ export class Scene {
       }
     }
     return best?.entity ?? null;
+  }
+
+  /** The nearest end or corner of a drawn line, at most `reach` drawing units away. */
+  corner(point: Point, reach: number, hiddenLayers: ReadonlySet<string>): Point | null {
+    const [x, y] = point;
+    let best: Point | null = null;
+    for (const position of this.index?.search(x - reach, y - reach, x + reach, y + reach) ?? []) {
+      const { entity } = this.drawn[position]!;
+      if (hiddenLayers.has(entity.layer)) continue;
+      for (const candidate of cornersOf(entity)) {
+        if (distance(candidate, point) <= (best ? distance(best, point) : reach)) best = candidate;
+      }
+    }
+    return best;
+  }
+}
+
+function cornersOf(entity: Entity): readonly Point[] {
+  switch (entity.type) {
+    case "line":
+      return [entity.start, entity.end];
+    case "polyline":
+    case "solid":
+      return entity.coordinates;
+    case "arc": {
+      const arc = entityArc(entity);
+      return [arcPoint(arc, arc.start), arcPoint(arc, arc.start + arc.sweep)];
+    }
+    default:
+      return [];
   }
 }
