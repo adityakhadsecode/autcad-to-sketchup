@@ -15,6 +15,7 @@ import { PlanProblem, PlanProgress } from "@/features/plan/plan-messages";
 import { PlanSummary, countElements } from "@/features/plan/plan-summary";
 import { type ReviewItem, elementCenter, reviewItems } from "@/features/plan/review";
 import { ReviewPanel } from "@/features/plan/review-panel";
+import { RoofPanel } from "@/features/plan/roof-panel";
 import { RolesPanel } from "@/features/plan/roles-panel";
 import { ToolOptions } from "@/features/plan/tool-options";
 import { HistoryButtons, PlanToolbar, SaveState } from "@/features/plan/toolbar";
@@ -111,8 +112,8 @@ export function DrawingWorkspace({ project, ir }: { project: Project; ir: Drawin
   const [exporting, setExporting] = useState(false);
   const pose = useRef<Pose | null>(null);
   const [hiddenParts, setHiddenParts] = useState<ReadonlySet<string>>(new Set());
-  /** A floor is not an element of the plan, so the editor cannot select it. */
-  const [floor, setFloor] = useState<string | null>(null);
+  /** Floors and roofs are not elements of the plan, so the editor cannot select them. */
+  const [derived, setDerived] = useState<{ key: string; kind: "slab" | "roof" } | null>(null);
   const build = useSolidBuild(project, state, view === "solid");
   const solidFile = useSolid(project, view === "solid");
   const solidModel = project.solid ? solidFile.data : undefined;
@@ -132,21 +133,30 @@ export function DrawingWorkspace({ project, ir }: { project: Project; ir: Drawin
     [planModel, planSelection, solidParts, place],
   );
   const selectedParts = useMemo(
-    () => new Set([...(planSelection ?? []), ...(floor ? [floor] : [])]),
-    [planSelection, floor],
+    () => new Set([...(planSelection ?? []), ...(derived ? [derived.key] : [])]),
+    [planSelection, derived],
   );
   const selectPart = (key: string | null, extend: boolean) => {
-    const isFloor = solidParts?.some((part) => part.key === key && part.kind === "slab") ?? false;
-    setFloor(isFloor ? key : null);
+    const kind = solidParts?.find((part) => part.key === key)?.kind;
+    setDerived(key !== null && (kind === "slab" || kind === "roof") ? { key, kind } : null);
     // The plan may already be without an element that is still in the 3D model.
     const known = key !== null && state !== null && elementsOf(state.model).has(key);
     if (known || !extend) editor?.select(known ? key : null, extend);
   };
   const changeView = (next: View) => {
     if (next !== "plan") editor?.setTool("select");
-    setFloor(null);
+    setDerived(null);
     setSheet(null);
     setChosenView(next);
+  };
+
+  /** For the panel of the selected floor or roof. */
+  const derivedActions = derived && {
+    onShow: () => {
+      viewer?.fit(new Set([derived.key]));
+      setSheet(null);
+    },
+    onClear: () => setDerived(null),
   };
 
   const reviewed = activeReview && review.find(({ key }) => key === activeReview.key);
@@ -183,7 +193,7 @@ export function DrawingWorkspace({ project, ir }: { project: Project; ir: Drawin
       if (editor && handlePlanKey(event, editor, overlay.current)) {
         if (event.key === "Escape") {
           setActiveReview(null);
-          setFloor(null);
+          setDerived(null);
           setSheet(null);
         }
         event.preventDefault();
@@ -375,17 +385,11 @@ export function DrawingWorkspace({ project, ir }: { project: Project; ir: Drawin
                   if (extents) renderer?.show(extents, diagonal * 0.15);
                 }}
               />
-              {view === "solid" && floor && (
-                <FloorPanel
-                  editor={editor}
-                  state={state}
-                  unit={state.model.unit}
-                  onShow={() => {
-                    viewer?.fit(new Set([floor]));
-                    setSheet(null);
-                  }}
-                  onClear={() => setFloor(null)}
-                />
+              {derivedActions && derived.kind === "slab" && (
+                <FloorPanel editor={editor} state={state} unit={state.model.unit} {...derivedActions} />
+              )}
+              {derivedActions && derived.kind === "roof" && (
+                <RoofPanel editor={editor} state={state} unit={state.model.unit} selected={derivedActions} />
               )}
               {view === "plan" && state.selection.size === 0 && (
                 <PlanSummary model={state.model} resolution={state.resolution} />
@@ -394,6 +398,7 @@ export function DrawingWorkspace({ project, ir }: { project: Project; ir: Drawin
                 <MaterialsPanel editor={editor} model={state.model} resolution={state.resolution} />
               )}
               <HeightsPanel editor={editor} state={state} unit={state.model.unit} />
+              {derived?.kind !== "roof" && <RoofPanel editor={editor} state={state} unit={state.model.unit} />}
               {build && (view === "plan" || project.solid) && (
                 <SolidPanel
                   project={project}
