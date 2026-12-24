@@ -45,6 +45,7 @@ from app.detection.strips import (
 )
 from app.detection.walls import FoundWall, WallBuilder
 from app.errors import ProcessingError
+from app.geometry.curves import arc_point
 from app.geometry.plan import build_plan, model_origin, resolve
 from app.schemas import ir
 from app.schemas import model as m
@@ -93,7 +94,8 @@ def detect(
     furniture, too_many = _largest(found, m.MAX_FURNITURE)
     too_many += _too_crowded(crowded) + lamps
     model.furniture = builder.furniture(furniture)
-    issues = _unplaced_doors(linework, marks, walls) + _curved_walls(linework, settings) + too_many
+    issues = _unplaced_doors(linework, marks, walls) + too_many
+    issues += _unread_curves(linework, walls, columns, settings)
     report = m.DetectionReport(
         roles=roles.assignments(),
         wall_layers=candidates.wall_layers,
@@ -512,7 +514,9 @@ def _drop_unlikely(walls: list[FoundWall], strips: StripResult, guessed: bool) -
         long = wall.length >= _LONG_WALL
         slender = wall.length >= _SLENDER * wall.thickness
         held = ends > 0 or wall.hosts > 0
-        if firm == 2 or (ends and usual) or (long and usual) or (long and slender and held):
+        # Hardly anything else is drawn as two arcs around the same centre that meet a wall.
+        round_one = wall.bulge > 0.0 and slender and ends > 0
+        if firm == 2 or ((ends or long) and usual) or (long and slender and held) or round_one:
             result.append(wall)
     return result
 
@@ -716,26 +720,33 @@ def _unplaced_doors(
     ]
 
 
-def _curved_walls(linework: Linework, settings: DetectionSettings) -> list[m.ModelIssue]:
+def _unread_curves(
+    linework: Linework,
+    walls: Sequence[FoundWall],
+    columns: Sequence[FoundColumn],
+    settings: DetectionSettings,
+) -> list[m.ModelIssue]:
+    """Pairs of arcs on a wall layer that no wall was made of."""
     arcs = [arc for arc in linework.arcs if arc.item.role == "wall"]
     arcs.sort(key=lambda arc: (round(arc.center[0] / 10.0), round(arc.center[1] / 10.0)))
+    taken = STRtree([wall.quad() for wall in walls] + [column.polygon for column in columns])
     issues = []
     seen: list[Vec] = []
     for index, arc in enumerate(arcs):
         for other in arcs[index + 1 : index + 6]:
             if not _concentric(arc, other, settings) or arc.center in seen:
                 continue
+            middle = arc.start + arc.sweep / 2.0
+            point = arc_point(arc.center, (arc.radius + other.radius) / 2.0, middle)
+            if len(taken.query(Point(point), predicate="dwithin", distance=settings.snap)):
+                continue
             seen.append(arc.center)
-            angle = math.radians(arc.start + arc.sweep / 2.0)
-            point = (
-                arc.center[0] + arc.radius * math.cos(angle),
-                arc.center[1] + arc.radius * math.sin(angle),
-            )
             issues.append(
                 m.ModelIssue(
                     code="curved_wall",
                     severity="warning",
-                    message="Curved walls are not detected yet. Draw this one as straight pieces.",
+                    message="This curve is on a wall layer, but could not be read as a wall. "
+                    "Draw the wall here if there is one.",
                     location=linework.scale.to_drawing(point),
                 )
             )

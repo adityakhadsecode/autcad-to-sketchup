@@ -203,17 +203,6 @@ def test_single_lines_have_no_thickness(new_doc, parse):
     assert result.resolution.rooms[0].area == pytest.approx(20_000_000, rel=0.002)
 
 
-def test_curved_walls_are_reported(new_doc, parse):
-    doc = new_doc()
-    for radius in (3000, 3200):
-        doc.modelspace().add_arc((0, 0), radius, 0, 90, dxfattribs={"layer": "A-WALL"})
-    result = found(parse(doc))
-    assert result.model.walls == []
-    [issue] = result.report.issues
-    assert issue.code == "curved_wall"
-    assert math.hypot(*issue.location) == pytest.approx(3000, rel=0.1)
-
-
 # --- As others draw ---
 # Each of these comes from a real floor plan that was read wrongly.
 

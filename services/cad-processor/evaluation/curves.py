@@ -20,8 +20,8 @@ import shapely
 from shapely import LineString, Point, Polygon
 
 from app.detection.detect import detect
-from app.geometry.axis import Axis, Vec, cross
 from app.detection.strips import subtract
+from app.geometry.axis import Axis, Vec, cross
 from app.pipeline import ParseOptions, parse_drawing
 from app.schemas import model as m
 from app.schemas.ir import MM_PER_UNIT
@@ -580,10 +580,8 @@ def main() -> None:
         f"{'recall / precision in %':24}" + "".join(f"{part:>14}" for part in parts) + "   off mm"
     )
     for title, result in totals.items():
-        cells = "".join(
-            f"{100 * getattr(result, part).recall:7.1f}/{100 * getattr(result, part).precision:5.1f} "
-            for part in parts
-        )
+        tallies = [getattr(result, part) for part in parts]
+        cells = "".join(f"{100 * t.recall:7.1f}/{100 * t.precision:5.1f} " for t in tallies)
         print(f"{title:24}{cells}{max(result.off, default=0.0):8.2f}")
 
 

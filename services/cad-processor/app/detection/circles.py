@@ -186,6 +186,8 @@ def _zero(arcs: list[tuple[float, float]]) -> float:
 #: A curve turns by at most this at each corner. A bay with eight sides turns by 45 degrees.
 _WIDEST_TURN = math.radians(23.0)
 _SMALLEST_TURN = math.radians(0.2)
+#: Straight walls that are drawn a little crooked turn by less than this altogether.
+_SMALLEST_SWEEP = 4.0  # degrees
 #: Corners are this close to the circle, and the middle of a line is this far off at most.
 _OFF_CIRCLE = 1.5
 _FLATTEST = 50.0
@@ -211,17 +213,25 @@ def curves_in(
     arcs: list[ArcShape] = []
 
     def take(circle: ArcShape, least: int) -> None:
-        """The lines on a circle, or on one around the same centre at wall distance."""
+        """The lines on a circle, or on one around the same centre at wall distance.
+
+        A circle that is only a guess has no sweep yet.
+        """
         away, turn, first, hits = _on_circles(ends, circle, settings.max_wall_thickness)
         hits &= free
         if hits.sum() < least:
             return
-        free[hits] = False
         pieces = [
             (float(away[index]), float(first[index]), float(turn[index]), lines[index].item)
             for index in np.flatnonzero(hits).tolist()
         ]
-        arcs.extend(_joined(circle.center, pieces))
+        joined = list(_joined(circle.center, pieces))
+        along: dict[float, float] = defaultdict(float)
+        for arc in joined:
+            along[arc.radius] += arc.sweep
+        if circle.sweep or max(along.values()) >= _SMALLEST_SWEEP:
+            free[hits] = False
+            arcs.extend(joined)
 
     for members, corners in sorted(chains, key=lambda chain: -len(chain[0])):
         if not free[members].all():
@@ -230,7 +240,7 @@ def curves_in(
         if circle is None and len(corners) > 3:
             circle = _circle(*corners[:3])
         if circle is not None:
-            shape = ArcShape(*circle, 0.0, 360.0, lines[members[0]].item)
+            shape = ArcShape(*circle, 0.0, 0.0, lines[members[0]].item)
             take(shape, 1 if len(members) >= _ENOUGH_LINES else _ENOUGH_IN_ALL)
     seen: set[tuple[int, int, int]] = set()
     for circle in known:
