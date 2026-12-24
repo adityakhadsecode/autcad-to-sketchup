@@ -11,7 +11,7 @@ export must be traceable to a DXF entity or to a value a person typed.
 ```
  Browser ── same origin ──► apps/web (Next.js)  ── /api/* rewrite ──► apps/worker (Cloudflare Worker)
                                                                         │  D1: users, projects, drawings, jobs
-                                                                        │  R2: source files, IR, plans
+                                                                        │  R2: source files, IR, plans, 3D models
                                                                         ▼
                                                               Cloudflare Queue "cad-jobs"
                                                                         │  (dead letters → "cad-jobs-dlq")
@@ -20,7 +20,7 @@ export must be traceable to a DXF entity or to a value a person typed.
                                                                         │  HMAC-signed HTTPS, streamed body
                                                                         ▼
                                                      services/cad-processor (Python container)
-                                                       stateless: bytes in → validated JSON out
+                                                       stateless: bytes in → checked JSON or GLB out
 
  The queue consumer also asks the AI service about unclear layer and block names, if a key is set.
 ```
@@ -29,7 +29,7 @@ export must be traceable to a DXF entity or to a value a person typed.
 |---|---|---|
 | `apps/web` | Upload, 2D/3D inspection, correction UI | Hold secrets, parse CAD, compute model geometry |
 | `apps/worker` | Sessions, ownership checks, storage, job state, retries, AI calls | Do CPU-heavy CAD work |
-| `services/cad-processor` | Parse DXF, diagnose geometry, detect walls and rooms, (later) build meshes, export | Know about users, storage keys or AI |
+| `services/cad-processor` | Parse DXF, diagnose geometry, detect walls and rooms, build 3D models | Know about users, storage keys or AI |
 | `packages/shared` | Zod schemas for the IR and every API payload; request-signing contract | Contain runtime I/O |
 
 ## Pipeline and where each stage lives
@@ -40,12 +40,11 @@ export must be traceable to a DXF entity or to a value a person typed.
 | 2 CAD parsing | Processor | `DrawingIR` JSON | 1 |
 | 3 Interpretation | Processor rules first, then Worker → AI for names that are left | `BuildingModel` JSON | 2 |
 | 4 Human correction | Web, saved through Worker, checked by the processor | edited `BuildingModel` | 2 |
-| 5 Geometry engine | Processor | meshes | 3 |
+| 5 Geometry engine | Processor | one closed solid per element, as GLB in R2 | 3 |
 | 6 3D editor | Web | parameter edits → stage 5 again | 4 |
-| 7 Export | Processor | GLB, DAE, OBJ in R2 | 5 |
+| 7 Export | Processor | DAE and OBJ too, checked in SketchUp | 5 |
 
-Each stage reads one JSON document and writes another, so each can be tested on its own with fixture
-files.
+Each stage reads one document and writes another, so each can be tested on its own with fixture files.
 
 ## Decisions
 
@@ -138,6 +137,30 @@ than a list of operations. Undo lives in the browser and ends with the page.
 ### D15. Detecting again replaces the plan
 Merging a new detection with manual edits would need guesses about which wall is "the same". Instead,
 the interface asks before it replaces a plan that was edited.
+
+### D16. Solids are assembled from exact cells, not with mesh booleans
+A wall is a pile of horizontal layers, each covering one area of the plan. The areas are cut into cells
+that share their corners exactly, and a face is wherever a filled cell meets an empty one. The surface is
+therefore closed by construction. Subtracting door shapes from wall meshes would depend on tolerances and
+leave cracks or paper-thin leftovers now and then. Faces in one plane are joined, so the side of a wall is
+one face with a hole for each window, which is what a person would draw. See
+[Geometry](geometry.md#3d-models).
+
+### D17. Rather no model than a wrong one
+Every solid is checked before it is written: closed, facing outwards, properly divided into triangles, and
+with the volume that the plan gives. If one fails, the job fails and names the wall and its place. The same holds
+for a plan with missing heights or with errors: nothing is filled in to get a result. The interface lists
+what is missing before a model can be asked for.
+
+### D18. Every element is its own named object
+Each wall, column and floor is a separate solid that shares no space with the others. In the file, they are
+grouped by kind and carry the ID they have in the plan. That keeps them editable one by one in SketchUp,
+and lets a later viewer lead from a 3D object back to its wall.
+
+### D19. A 3D model belongs to one revision of the plan
+Building is a job, and it only reads the plan, so the plan stays editable meanwhile. The result remembers
+its revision. When the plan has moved on, the interface says that the 3D model is out of date and offers
+to create it again, but never replaces it unasked. Only the last model of a drawing is kept.
 
 ## Trust boundaries
 

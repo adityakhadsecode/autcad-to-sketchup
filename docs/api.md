@@ -14,7 +14,7 @@ Base path `/api`, same origin as the web app. All bodies are JSON except the upl
 | `POST /session` | Starts a guest session, or keeps the current one | 204 and cookie |
 | `GET /projects` | The user's projects, last changed first | 200 |
 | `POST /projects` `{name}` | Creates a project (at most 100 per user) | 201 |
-| `GET /projects/:id` | Project with drawing, current job and its log, and the revision of the plan | 200 |
+| `GET /projects/:id` | Project with drawing, current job and its log, the revision of the plan, and the last 3D model | 200 |
 | `PATCH /projects/:id` `{name}` | Renames | 200 |
 | `DELETE /projects/:id` | Deletes the project and all its files | 204 |
 | `PUT /projects/:id/drawing` | Uploads a DXF and starts parsing it | 202 |
@@ -25,6 +25,8 @@ Base path `/api`, same origin as the web app. All bodies are JSON except the upl
 | `POST /projects/:id/detection` `{user_roles}` | Stores what layers and blocks hold, and detects again. Replaces the plan | 202 |
 | `GET /projects/:id/model` | The plan: building model, resolution, detection report, open questions | 200 |
 | `PUT /projects/:id/model` `{revision, model}` | Saves an edited building model. Answers with the new revision and resolution | 200 |
+| `POST /projects/:id/solid` | Builds the 3D model from the saved plan | 202 |
+| `GET /projects/:id/solid` | The last 3D model as a GLB file | 200, 304 |
 
 **Session.** Every endpoint under `/projects` needs the `planform_session` cookie (HttpOnly,
 SameSite=Lax). Without it the answer is 401 `unauthenticated`; the client then calls `POST /session`
@@ -39,14 +41,22 @@ leading bytes, and stores the file under a generated key.
 
 **Job.** `queued → processing → succeeded | failed`. Poll `GET /projects/:id` while it is one of the
 first two. `job.events` is the user-readable log, `job.error` the reason for a failure. `job.type` is
-`parse` or `detect`. When the unit is certain, a detection job takes the place of the parse job in the
+`parse`, `detect` or `build`. When the unit is certain, a detection job takes the place of the parse job in the
 same transaction, so there is no moment in between that looks finished. If the unit is not certain, the
 detection starts when the user confirms it.
 
 **Saving a plan.** `revision` names the version that the change is based on. If the stored one is newer,
 the answer is 409 `conflict` and nothing is saved. The model is checked against its schema by the Worker
 and resolved again by the processor before it is stored, so a stored plan always has a matching
-resolution. A plan cannot be saved while a job is running, or in a unit other than that of the drawing.
+resolution. A plan cannot be saved while it is about to be replaced by a detection, or in a unit other than
+that of the drawing.
+
+**Building a 3D model.** The job is in `build`, not in `job`, because it leaves the drawing and the plan as
+they are. Only one job runs per drawing; another request answers 409. `solid` describes the last finished
+model: its size, the number and volume of each kind of element, what was left out, and the `revision` of the
+plan that it shows. It is out of date when `model.revision` is a different one. A failed build leaves the last model in
+place. The reasons to refuse a plan are `model_incomplete` (heights are missing, or the plan has errors),
+`too_complex` and `geometry_failed`; repeating the request does not help until the plan has changed.
 
 ### Errors
 
@@ -65,9 +75,10 @@ in `app/security.py`.
 | Method and path | Purpose |
 |---|---|
 | `GET /healthz` | Liveness, unsigned |
-| `POST /v1/parse` | DXF bytes in, `DrawingIR` JSON out. Its hash is in `X-Content-SHA256`, a digest in `X-Drawing-Summary` (base64url JSON) |
+| `POST /v1/parse` | DXF bytes in, `DrawingIR` JSON out. Its hash is in `X-Content-SHA256`, a digest in `X-Summary` (base64url JSON) |
 | `POST /v1/detect` | `DetectionOptions` JSON directly followed by a `DrawingIR` in, `DetectionResult` out |
 | `POST /v1/resolve` | `BuildingModel` in, its `Resolution` out |
+| `POST /v1/build` | `BuildingModel` in, GLB out. Its hash is in `X-Content-SHA256`, a `SolidSummary` in `X-Summary` |
 
 Signed headers: `X-Timestamp` (Unix seconds, at most 300 s off), `X-Content-SHA256` (hex digest of the
 document in the body) and `X-Signature`, the hex HMAC-SHA256 of
@@ -91,12 +102,13 @@ at once. Otherwise it retries after 5, 20 and 60 seconds.
 | `CAD_PROCESSOR_MAX_UPLOAD_BYTES` | 50 MB | |
 | `CAD_PROCESSOR_MAX_ENTITIES` | 250,000 | After blocks are expanded |
 | `CAD_PROCESSOR_MAX_IR_BYTES` | 200 MB | Input of a detection |
-| `CAD_PROCESSOR_MAX_MODEL_BYTES` | 10 MB | Input of `/v1/resolve` |
+| `CAD_PROCESSOR_MAX_MODEL_BYTES` | 10 MB | Input of `/v1/resolve` and `/v1/build` |
 | `CAD_PROCESSOR_PARSE_TIMEOUT_SECONDS` | 120 | |
 | `CAD_PROCESSOR_DETECT_TIMEOUT_SECONDS` | 60 | |
 | `CAD_PROCESSOR_RESOLVE_TIMEOUT_SECONDS` | 20 | |
+| `CAD_PROCESSOR_BUILD_TIMEOUT_SECONDS` | 60 | |
 | `CAD_PROCESSOR_MEMORY_LIMIT_MB` | 2048 | Per process |
-| `CAD_PROCESSOR_MAX_CONCURRENT_JOBS` | 2 | Parses and detections. More answer `processor_busy`, which is retried |
+| `CAD_PROCESSOR_MAX_CONCURRENT_JOBS` | 2 | Parses, detections and builds. More answer `processor_busy`, which is retried |
 | `CAD_PROCESSOR_MAX_CONCURRENT_CHECKS` | 4 | Slots of `/v1/resolve`, because someone waits for those |
 
 The upload limit exists in three places: `MAX_UPLOAD_BYTES` (Worker, enforced), the processor's own

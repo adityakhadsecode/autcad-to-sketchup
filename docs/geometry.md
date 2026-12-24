@@ -118,13 +118,87 @@ Below 0.7 it is shown as "to check".
 `app/geometry/plan.py` computes from a model, with Shapely: the footprint of every wall with mitred
 corners and clean T-joints, so that footprints touch but never overlap; the rooms between them with their
 clear area; whether a wall is external, from which side faces the outside; and what is inconsistent, such
-as an opening beyond the end of its wall. Phase 3 extrudes these footprints.
+as an opening beyond the end of its wall. It also lists the heights that a 3D model still needs, with the
+elements that need them.
 
 ### Measured quality
 
 `uv run python -m evaluation` in `services/cad-processor` generates random plans whose true walls are known,
 draws them in 18 styles, and compares. Results are in [progress.md](progress.md). The generator knows
 fewer tricks than people do, so real drawings will score lower.
+
+## 3D models
+
+`app/geometry/building.py` turns a corrected plan into solids, `solid.py` builds each of them, and
+`app/exporters/glb.py` writes the file. The same plan always gives the same solids.
+
+### What is built
+
+| Element | Solid |
+|---|---|
+| Wall | Its footprint up to its own height or the storey height, with all its openings cut through |
+| Door, passage | An opening from the floor up to its height. No leaf or frame |
+| Window | An opening from the sill to the top. No glass or frame |
+| Column | Its outline up to its own height or the storey height. Walls stop at its faces |
+| Floor | A slab below the walls, out to their outer faces, for every part of the building that encloses a room. Only if a thickness is given |
+| Stairs, furniture | Not built. The result says so |
+
+Heights are measured from the top of the floor. None has a default: the storey height, door height, window
+sill and window top are asked for as soon as an element needs them.
+
+**Walls of different heights.** Where one of the walls at a corner ends lower, the others have to be complete
+above it. So each height at which something ends starts a new plan with only the walls and columns that go
+on, and the corners are worked out again. A wall that is left alone at a corner reaches to the outer face.
+
+### How a solid is made
+
+1. Each wall is a pile of layers: between two heights it covers one area, less the openings there.
+2. The outlines of all layers are cut into cells whose corners lie on a grid of 0.0001 mm, so that
+   neighbours share them exactly.
+3. A horizontal or vertical face is wherever a filled cell meets an empty one. No edge can be left open.
+4. Faces in one plane are joined. A point in the middle of a straight edge is dropped only if it is one in
+   every face around it, so neighbouring faces still fit.
+5. Each face is divided into triangles.
+
+Every solid is then checked: each edge is used once in each direction, no triangle is without area where the
+face could have been divided better, and the enclosed volume equals area times height of the layers. A solid
+that fails is not written.
+
+### Drawings that are not exact
+
+Lines that should coincide are often a hair apart. Three rules keep that from spoiling a solid:
+
+- When an operation on areas fails or gives an outline that crosses itself, it is repeated on the grid
+  (`overlay.py`).
+- Dropping points may move an edge by 0.0004 mm at most. A face that would turn over or cross itself by that
+  keeps all its points.
+- Parts of a wall that are nowhere 1 mm thick, or shorter than 2 mm, are leftovers of rounding and are not
+  built.
+
+Two walls that lie on top of each other are pointed out in the plan, but do not prevent a model. The place is
+given to one of them. What is left of the other may then touch itself along an edge, which some programs
+report although the surface is closed.
+
+### The file
+
+Binary glTF in metres with Y up, as the format requires. North in the drawing points to −Z.
+
+```
+Building                 position of the building
+└─ External walls        one group per kind
+   ├─ External wall 1    one solid; extras: kind, and the ID in the plan
+   └─ …
+```
+
+Coordinates in the file have 32 bits. They are relative to the middle of the building, whose position is in the
+`Building` node. A drawing that is far away from its origin is also moved by whole kilometres, which
+`offset` in the summary records. Colours only tell the kinds apart; materials belong to Phase 6.
+
+### Measured quality of the solids
+
+`uv run python -m evaluation.solids` builds models from the generated plans and from drawings of them, reads the
+files again, and compares them with areas that are worked out separately. Results are in
+[progress.md](progress.md).
 
 ## In the browser
 

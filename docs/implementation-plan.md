@@ -33,19 +33,26 @@ fix every remaining mistake by hand.
 
 ## Phase 3: 3D generation
 
-Extrude the wall footprints of the `Resolution`, whose junctions are already clean; openings cut as solid
-segments, not mesh booleans, where possible; ask for the heights that are still missing; slabs from the outer boundary; mesh validation
-(watertight, consistent winding, volume equals footprint × height).
+1. Heights as part of the plan, and a list of those that are still missing.
+2. Walls, columns and floors as closed solids from the joined footprints, with openings cut out, without
+   mesh booleans.
+3. Checks on every solid: closed, facing outwards, volume equals area × height. No model if one fails.
+4. GLB with one named object per element.
+5. Build job, storage and a panel to create and download the model.
+
+**Done when** a corrected plan with all heights gives a file whose measured geometry matches the plan, and a
+plan with something missing gives a clear request instead of a guess.
 
 ## Phase 4: 3D viewer
 
-React Three Fiber scene grouped by element type, selection, properties, parameter edits that
-regenerate through the processor.
+React Three Fiber scene of the GLB file, grouped by element type; selection that leads to the same element in
+the plan, through the ID in the file; properties; parameter edits that regenerate through the processor.
 
 ## Phase 5: Export
 
-GLB, DAE and OBJ, with units, axis (Z-up for SketchUp) and names verified by re-import. **Needs a person
-with SketchUp** to run the final import check.
+DAE and OBJ beside the GLB of Phase 3, with units, axis (Z-up for SketchUp) and names verified by
+re-import. Faces as whole polygons where the format allows it, so that walls arrive without triangle edges.
+**Needs a person with SketchUp** to run the final import check.
 
 ## Phase 6: Advanced
 

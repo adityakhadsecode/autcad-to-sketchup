@@ -4,10 +4,78 @@
 |---|---|
 | 1 CAD foundation | **Done**, 23 December 2026 |
 | 2 Architectural detection | **Done on generated plans**, 24 December 2026. Not yet measured on real ones |
-| 3 3D generation | Not started |
+| 3 3D generation | **Done on generated plans**, 24 December 2026. Not yet opened in SketchUp |
 | 4 3D viewer | Not started |
 | 5 Export | Not started |
 | 6 Advanced features, including DWG | Not started |
+
+## Phase 3: 3D generation
+
+### What works
+
+- **Walls, columns and floors** as closed solids with the thickness, position and corners of the corrected
+  plan. Walls can have different heights; corners are worked out again above each lower wall.
+- **Doors, windows and passages** cut through the whole wall, each with its own height if needed.
+- **Heights are asked for.** The panel says which are missing and for how many elements. Nothing has a default,
+  and a floor is only built if its thickness is given.
+- **Checked before it is stored**: every solid is closed, faces outwards and has the volume that the plan
+  gives. If one does not, there is no file, and the message names the wall and its place.
+- **GLB download** in metres, with one named object per element, grouped by kind.
+- **Create again** after changing the plan. The panel says when the 3D model is out of date. The plan can be
+  edited while a model is being built.
+
+### How it was verified
+
+| Check | Result |
+|---|---|
+| Unit and integration tests | 998 pass: 772 processor, 91 Worker, 120 web, 15 shared |
+| Browser tests against all three services and a production build | 21 pass, one of which creates, downloads and reads a 3D model |
+| 3D files from 40 plans with known geometry | 100.00 % of the test points right, volume exact to 0.001 %, no overlaps |
+| 3D files from 720 drawings of those plans, not corrected by hand | See below |
+| 2,800 random buildings with crossing and overlapping walls, in five units, turned, at survey coordinates, with corners up to 3 mm off | All built, no crash. 100 more are part of the tests and are compared with their plan point by point |
+| 7,200 random shapes whose layers almost fit | All closed, with the right volume |
+| Files compared by eye in a small Three.js page | Corners, openings and floors look right on three models |
+| Speed | 62 ms for a typical plan, 3.5 s for 1,012 walls with as many openings |
+
+From drawing to 3D file without any correction, on 40 plans in 18 drawing styles
+(`uv run python -m evaluation.solids --plans 40 --first 1001`):
+
+| | Average | Worst |
+|---|---|---|
+| Models built | 720 of 720, 11,191 solids, all closed, none overlapping | |
+| Test points right, 5 mm from a face | 99.8 % | 96.3 %: doors left out of the drawing |
+| Volume off | 0.25 % | 11.7 %: everything on one layer, plain lines |
+
+The true plans come out exactly, so what is off comes from detection. For example, one short external wall was
+missed in most styles of one plan. The app reports that room as not enclosed. These numbers are from the same
+generator as in Phase 2, so they say as little about real drawings as those.
+
+### What the tests found
+
+The first version refused about one in five buildings whose corners were not quite exact, and a few crashed.
+Real drawings are like that. There were several causes, all where edges almost coincide: runs of points whose
+turn was too small to notice one by one, a wrong choice between almost parallel edges, test points too close to
+an edge, faces that turned over when a point was dropped, and areas that the geometry library itself returned
+crossing themselves. Each has a rule now (see [Geometry](geometry.md#drawings-that-are-not-exact)) and a test.
+
+### Not verified
+
+- **No file has been opened in SketchUp.** That needs a person who has it. The files were read with Trimesh and
+  Three.js only.
+- SketchUp treats points closer than about 0.025 mm as one, which is coarser than the grid used here. Walls that
+  almost coincide could lose tiny faces on import. To be tested in Phase 5.
+- Real plans, as in Phase 2.
+
+### Known limits
+
+- Doors and windows are only openings. Stairs, roofs, ceilings and furniture are not built. The panel says what
+  was left out.
+- The faces are divided into triangles, as GLB requires. Whether SketchUp joins them again on import is open.
+- One storey, on level ground. Floor slabs have one thickness.
+- An opening that reaches into a corner is cut only from its own wall. The plan points it out.
+- Walls that lie on top of each other can give solids that touch themselves along an edge. They are closed, but
+  some programs report them. The plan points out such walls.
+- Only the last 3D model of a drawing is kept.
 
 ## Phase 2: Architectural detection
 
@@ -127,3 +195,4 @@ predict the result on a student's drawing.
 4. The product name.
 5. AI service: a DeepSeek key for a first live test, or another provider. Without one, unclear layer names are
    left to the user.
+6. Which SketchUp editions have to be supported (desktop, Go, Free), and who can test an import there.
