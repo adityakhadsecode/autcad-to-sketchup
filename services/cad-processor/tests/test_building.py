@@ -282,7 +282,7 @@ def test_no_model_rather_than_a_wrong_one(monkeypatch, problem):
         if problem == "exception":
             raise shapely.errors.GEOSException("TopologyException: side location conflict")
         solid = stack(layers, grid)
-        solid.triangles = solid.triangles[1:]
+        solid.triangles, solid.face_of = solid.triangles[1:], solid.face_of[1:]
         return solid
 
     monkeypatch.setattr("app.geometry.building.stack", broken)

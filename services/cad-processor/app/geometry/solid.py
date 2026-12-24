@@ -52,6 +52,8 @@ class Solid:
     vertices: np.ndarray
     faces: list[Face]
     triangles: np.ndarray
+    #: For each triangle, the number of its face.
+    face_of: np.ndarray
     #: What the layers add up to, independent of the surface.
     expected_volume: float
     volume: float = field(init=False)
@@ -73,13 +75,27 @@ class Solid:
         doubled = np.linalg.norm(
             np.cross(corners[:, 1] - corners[:, 0], corners[:, 2] - corners[:, 0]), axis=1
         )
-        if not doubled.all():
+        if any(self._is_avoidable(index) for index in np.flatnonzero(doubled == 0.0)):
             found.append("a triangle has no area")
         # Rounding moves the surface by less than one grid step, and points left out by up to four.
         allowed = 5.0 * grid * doubled.sum() / 2.0 + 1e-9 * abs(self.expected_volume)
         if not abs(self.volume - self.expected_volume) <= allowed:
             found.append(f"the volume is {self.volume:g} instead of {self.expected_volume:g}")
         return found
+
+    def _is_avoidable(self, flat: int) -> bool:
+        """Whether the face could have been divided without this triangle, which is only a line.
+
+        Not if its longest side is an edge of the face. Then that edge runs exactly over another
+        corner, as in a slit that is as narrow as the grid.
+        """
+        a, b, c = self.triangles[flat].tolist()
+        start, end = max(
+            ((a, b), (b, c), (c, a)),
+            key=lambda side: math.dist(self.vertices[side[0]], self.vertices[side[1]]),
+        )
+        others = self.triangles[self.face_of == self.face_of[flat]]
+        return bool(((others == end) & (np.roll(others, -1, axis=1) == start)).any())
 
 
 def stack(layers: Sequence[Layer], grid: float) -> Solid | None:
@@ -393,16 +409,19 @@ def _assemble(
 
     result: list[Face] = []
     triangles: list[tuple[int, int, int]] = []
+    face_of: list[int] = []
     for loops, normal, at in faces:
         kept = _with_corners(loops, corners)
         if not kept:
             continue
         result.append(Face([[number(key) for key in loop] for loop in kept], normal))
         triangles += _triangulate(kept, at, number, 4.0 * grid)
+        face_of += [len(result) - 1] * (len(triangles) - len(face_of))
     return Solid(
         vertices=np.array(vertices, dtype=float),
         faces=result,
         triangles=np.array(triangles, dtype=np.int64),
+        face_of=np.array(face_of, dtype=np.int64),
         expected_volume=expected_volume,
     )
 

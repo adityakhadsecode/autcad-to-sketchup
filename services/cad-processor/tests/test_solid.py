@@ -98,6 +98,31 @@ def test_triangles_look_out_of_the_solid():
     assert by_direction[0, 0, 1] == pytest.approx(by_direction[0, 0, -1])
 
 
+def test_broken_solids_are_noticed():
+    def broken(**changes) -> list[str]:
+        solid = stack([Layer(0, 3000, box(0, 0, 4000, 200))], GRID)
+        for name, value in changes.items():
+            setattr(solid, name, value(solid))
+        return solid.problems(GRID)
+
+    assert broken() == []
+    assert broken(
+        triangles=lambda solid: solid.triangles[1:], face_of=lambda solid: solid.face_of[1:]
+    ) == ["the surface is not closed"]
+    assert broken(expected_volume=lambda solid: solid.expected_volume * 1.001)[0].startswith(
+        "the volume is 2.4e+09 instead of"
+    )
+
+    def without_area(solid):
+        # A corner in the middle of an edge, as if the diagonal of a face ended there.
+        vertices = solid.vertices.copy()
+        a, b, c = solid.triangles[0]
+        vertices[b] = (vertices[a] + vertices[c]) / 2
+        return vertices
+
+    assert "a triangle has no area" in broken(vertices=without_area)
+
+
 def test_nothing_gives_no_solid():
     assert stack([], GRID) is None
     assert stack([Layer(0, 0, box(0, 0, 1, 1)), Layer(0, 5, Polygon())], GRID) is None
@@ -190,8 +215,12 @@ def test_random_layers_are_always_closed(seed):
     inside_matches(rng, built, layers)
 
 
-@pytest.mark.parametrize("noise", [1e-5, 1e-4, 1e-3, 0.01, 0.3])
-@pytest.mark.parametrize("seed", range(20))
+ALMOST = list(itertools.product(range(20), [1e-5, 1e-4, 1e-3, 0.01, 0.3]))
+#: Slits and faces as narrow as the grid, where an edge can run exactly over another corner.
+ALMOST += [(4338, 1e-4), (5234, 1e-4), (5618, 1e-4), (6723, 2e-4), (8969, 3e-5)]
+
+
+@pytest.mark.parametrize(("seed", "noise"), ALMOST)
 def test_layers_that_almost_fit_are_closed_too(seed, noise):
     """The same area in every layer, with each corner somewhere else by a hair."""
     rng = random.Random(seed)
