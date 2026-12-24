@@ -267,7 +267,9 @@ test("explains when the browser cannot show 3D", async ({ page }) => {
   for (const [label, value] of Object.entries(HEIGHTS)) await enter(page, label, value);
   await page.getByRole("button", { name: "Create 3D model" }).click();
   await expect(page.getByText("This browser cannot show 3D")).toBeVisible({ timeout: 30_000 });
-  await expect(properties(page).getByRole("link", { name: /Download GLB/ })).toBeVisible();
+  await page.getByRole("button", { name: "Export", exact: true }).click();
+  await expect(page.getByRole("dialog").getByRole("link", { name: "Download DAE" })).toBeVisible();
+  await page.keyboard.press("Escape");
   await viewTab(page, "Plan").click();
   await expect(page.getByRole("contentinfo")).toContainText("8 walls");
 });

@@ -1,38 +1,42 @@
 "use client";
 
 import type { Project, SolidInfo } from "@planform/shared";
-import { Button, DownloadLink } from "@/components/button";
+import { Button } from "@/components/button";
 import { Icon, Spinner } from "@/components/icons";
 import { Properties, Section } from "@/features/drawing/section";
-import { solidDownloadUrl } from "@/lib/api";
-import { formatBytes, formatDate, formatNumber } from "@/lib/format";
+import { formatDate, formatNumber } from "@/lib/format";
 import type { SolidBuild } from "./build";
 import { KIND_NAMES } from "./names";
 
 interface Props {
   project: Project;
   build: SolidBuild;
-  /** Opens the 3D view. Null when it is open: there, the model follows the plan by itself. */
-  onOpen: (() => void) | null;
+  /** Null in the 3D view: it has its own button for the export, and the model follows the plan by itself. */
+  others: { open: () => void; export: () => void } | null;
 }
 
 /** Makes the 3D model from the saved plan, and shows what the last one contains. */
-export function SolidPanel({ project: { id, solid }, build, onOpen }: Props) {
+export function SolidPanel({ project: { solid }, build, others }: Props) {
   const { reason, saving, working, outdated, failure } = build;
-  const follows = !onOpen && solid && !failure && !reason;
+  const follows = !others && solid && !failure && !reason;
   return (
     <Section title="3D model">
       {solid ? (
-        <Result projectId={id} solid={solid} outdated={outdated && !follows} />
+        <Result solid={solid} outdated={outdated && !follows} />
       ) : (
         <p className="text-sm text-muted">
           Walls get their thickness and height, with gaps for doors, windows and passages. Every element stays
           separate.
         </p>
       )}
-      {solid && !outdated && onOpen && (
-        <Button variant="primary" className="mt-2.5 w-full" onClick={onOpen}>
+      {solid && !outdated && others && (
+        <Button variant="primary" className="mt-2.5 w-full" onClick={others.open}>
           Open in 3D
+        </Button>
+      )}
+      {solid && others && (
+        <Button className="mt-2.5 w-full" onClick={others.export}>
+          <Icon name="download" /> Export
         </Button>
       )}
       {follows ? null : working ? (
@@ -68,7 +72,7 @@ export function SolidPanel({ project: { id, solid }, build, onOpen }: Props) {
   );
 }
 
-function Result({ projectId, solid, outdated }: { projectId: string; solid: SolidInfo; outdated: boolean }) {
+function Result({ solid, outdated }: { solid: SolidInfo; outdated: boolean }) {
   const { groups, size, offset, notes } = solid.summary;
   return (
     <>
@@ -115,9 +119,6 @@ function Result({ projectId, solid, outdated }: { projectId: string; solid: Soli
           </li>
         )}
       </ul>
-      <DownloadLink href={solidDownloadUrl(projectId)} className="mt-2.5 w-full">
-        <Icon name="download" /> Download GLB ({formatBytes(solid.size_bytes)})
-      </DownloadLink>
     </>
   );
 }

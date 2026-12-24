@@ -4,6 +4,7 @@ import {
   type DrawingIR,
   type BuildingModel,
   type ErrorCode,
+  type ExportFormat,
   type ModelDocument,
   type Project,
   type ProjectListItem,
@@ -156,4 +157,5 @@ export const api = {
 
 export const sourceUrl = (projectId: string) => `/api/projects/${projectId}/drawing/source`;
 export const irDownloadUrl = (projectId: string) => `/api/projects/${projectId}/drawing/ir?download`;
-export const solidDownloadUrl = (projectId: string) => `/api/projects/${projectId}/solid?download`;
+export const solidDownloadUrl = (projectId: string, format: ExportFormat) =>
+  `/api/projects/${projectId}/solid?format=${format}&download`;

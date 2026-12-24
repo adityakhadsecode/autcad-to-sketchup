@@ -26,6 +26,7 @@ import {
 } from "@/features/plan/use-plan-view";
 import { useSolidBuild } from "@/features/solid/build";
 import type { Pose } from "@/features/solid/camera";
+import { ExportDialog } from "@/features/solid/export-dialog";
 import { FloorPanel } from "@/features/solid/floor-panel";
 import { endLabels } from "@/features/solid/labels";
 import { PartsPanel } from "@/features/solid/parts-panel";
@@ -106,6 +107,7 @@ export function DrawingWorkspace({ project, ir }: { project: Project; ir: Drawin
   );
 
   const [viewer, setViewer] = useState<SolidViewer | null>(null);
+  const [exporting, setExporting] = useState(false);
   const pose = useRef<Pose | null>(null);
   const [hiddenParts, setHiddenParts] = useState<ReadonlySet<string>>(new Set());
   /** A floor is not an element of the plan, so the editor cannot select it. */
@@ -224,6 +226,9 @@ export function DrawingWorkspace({ project, ir }: { project: Project; ir: Drawin
               <HistoryButtons editor={editor} state={state} />
             </div>
             <SaveState editor={editor} state={state} />
+            <Button size="sm" className="shrink-0" disabled={!project.solid} onClick={() => setExporting(true)}>
+              <Icon name="download" /> Export
+            </Button>
           </div>
         ) : editor && state ? (
           <PlanToolbar editor={editor} state={state} underlay={underlay} onUnderlay={setUnderlay} />
@@ -389,7 +394,7 @@ export function DrawingWorkspace({ project, ir }: { project: Project; ir: Drawin
                 <SolidPanel
                   project={project}
                   build={build}
-                  onOpen={view === "solid" ? null : () => changeView("solid")}
+                  others={view === "solid" ? null : { open: () => changeView("solid"), export: () => setExporting(true) }}
                 />
               )}
               {view === "plan" && <UnitPanel project={project} units={ir.units} edited={state.edited} />}
@@ -433,6 +438,14 @@ export function DrawingWorkspace({ project, ir }: { project: Project; ir: Drawin
         summary={state ? planSummary(state) : plural(scene.drawn.length, "drawn object")}
         hint={hintFor(view, state)}
       />
+      {exporting && build && project.solid && (
+        <ExportDialog
+          projectId={project.id}
+          solid={project.solid}
+          build={build}
+          onClose={() => setExporting(false)}
+        />
+      )}
     </>
   );
 }

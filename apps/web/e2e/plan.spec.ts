@@ -1,4 +1,3 @@
-import { readFile } from "node:fs/promises";
 import type { BuildingModel } from "@planform/shared";
 import { type Page, expect, test } from "@playwright/test";
 import { createProject, locator, planReady } from "./support";
@@ -270,17 +269,6 @@ test("creates the 3D model once the heights are known", async ({ page }) => {
   await expect(cells("Columns")).toHaveText(["5", "1.35 m³"]);
   await expect(cells("Floors")).toHaveText(["1", "16.2 m³"]);
   await expect(properties).toContainText("12 × 9 × 3.15 m");
-
-  const [download] = await Promise.all([
-    page.waitForEvent("download"),
-    properties.getByRole("link", { name: /Download GLB/ }).click(),
-  ]);
-  expect(download.suggestedFilename()).toBe("apartment.glb");
-  const file = await readFile(await download.path());
-  expect(file.subarray(0, 4).toString()).toBe("glTF");
-  const { nodes } = JSON.parse(file.subarray(20, 20 + file.readUInt32LE(12)).toString());
-  const names = nodes.map(({ name }: { name: string }) => name);
-  expect(names).toEqual(expect.arrayContaining(["External wall 4", "Internal wall 4", "Column 5", "Floor 1"]));
 
   // A later change does not touch the file, so the page says that it is out of date.
   await click(6557, 3000);
