@@ -51,7 +51,7 @@ plan with something missing gives a clear request instead of a guess.
 4. Changes to heights, thicknesses, sizes and positions that make the 3D model again through the processor.
 
 **Done when** every element can be selected and changed in 3D and the new model follows without a further step.
-Materials are part of Phase 6.
+Materials moved to Phase 6.
 
 ## Phase 5: Export
 
@@ -63,8 +63,8 @@ re-import, and a page to choose the right one. DAE holds triangles, which Sketch
 
 One feature at a time, each finished with tests and documentation before the next one starts:
 
-1. **Stairs**: flights, landings, direction, steps. Found in the drawing, corrected in the plan, built in 3D.
-2. **Materials**: assign them to elements, show them in 3D, and write them into the exported files.
+1. **Stairs** (done): flights, landings, direction, steps. Found in the drawing, corrected in the plan, built in 3D.
+2. **Materials** (done): assign them to elements, show them in 3D, and write them into the exported files.
 3. **Roofs.**
 4. **Furniture**, from the blocks that are already recognised.
 5. **More elements and better recognition**, such as curved walls. Worth most with real drawings to measure on.

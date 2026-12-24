@@ -6,8 +6,10 @@ import {
   type BuildingModel,
   type Column,
   type ElementSource,
+  type FinishKind,
   type Heights,
   MM_PER_UNIT,
+  type Material,
   type Opening,
   type OpeningKind,
   type Point,
@@ -30,6 +32,7 @@ import {
   pointAt,
   scaled,
 } from "./lines";
+import { AS_KIND, freeName, isFull, presetOf } from "./materials";
 import { type StairForm, type StairSize, resized, shifted, straightIn, turned, withForm } from "./stairs";
 
 export type Side = "start" | "end";
@@ -179,6 +182,70 @@ export const setHeights = (model: BuildingModel, change: Partial<Heights>): Buil
   ...model,
   heights: { ...model.heights, ...change },
 });
+
+// --- Materials -------------------------------------------------------------------------------------
+
+/** Adds a material. Its name gets a number if there is one of that name. Null when there are too many. */
+export function addMaterial(model: BuildingModel, { name, color }: Omit<Material, "id">): Added | null {
+  if (isFull(model)) return null;
+  const id = `material-${crypto.randomUUID().slice(0, 13)}`;
+  const material: Material = { id, name: freeName(model, name), color };
+  return { model: { ...model, materials: [...model.materials, material] }, id };
+}
+
+export function updateMaterial(
+  model: BuildingModel,
+  id: string,
+  change: Partial<Pick<Material, "name" | "color">>,
+): BuildingModel {
+  const found = model.materials.find((material) => material.id === id);
+  if (!found || Object.entries(change).every(([key, value]) => found[key as keyof Material] === value)) return model;
+  return {
+    ...model,
+    materials: model.materials.map((material) => (material.id === id ? { ...material, ...change } : material)),
+  };
+}
+
+/** Sets the material of single elements. This says nothing about whether they were found correctly. */
+export function assignMaterial(model: BuildingModel, ids: ReadonlySet<string>, material: string | null): BuildingModel {
+  const assign = <T extends Wall | Column | Stair>(items: T[]): T[] =>
+    items.some((item) => ids.has(item.id) && item.material !== material)
+      ? items.map((item) => (ids.has(item.id) ? { ...item, material } : item))
+      : items;
+  const [walls, columns, stairs] = [assign(model.walls), assign(model.columns), assign(model.stairs)];
+  if (walls === model.walls && columns === model.columns && stairs === model.stairs) return model;
+  return { ...model, walls, columns, stairs };
+}
+
+/** Sets the material of all elements of a kind that have none of their own. */
+export const setFinish = (model: BuildingModel, kind: FinishKind, material: string | null): BuildingModel =>
+  model.finishes[kind] === material ? model : { ...model, finishes: { ...model.finishes, [kind]: material } };
+
+/** Removes a material. What was made of it goes back to the material of its kind, or to none. */
+export function removeMaterial(model: BuildingModel, id: string): BuildingModel {
+  const users = new Set(
+    [...model.walls, ...model.columns, ...model.stairs].filter(({ material }) => material === id).map((item) => item.id),
+  );
+  const finishes = { ...model.finishes };
+  for (const kind of Object.keys(finishes) as FinishKind[]) if (finishes[kind] === id) finishes[kind] = null;
+  return {
+    ...assignMaterial(model, users, null),
+    finishes,
+    materials: model.materials.filter((material) => material.id !== id),
+  };
+}
+
+/** Assigns what was picked from a list. One of the common materials is added to the plan first. */
+export function chooseMaterial(
+  model: BuildingModel,
+  choice: string,
+  assign: (model: BuildingModel, id: string | null) => BuildingModel,
+): BuildingModel {
+  const preset = presetOf(choice);
+  if (!preset) return assign(model, choice === AS_KIND ? null : choice);
+  const added = addMaterial(model, preset);
+  return added ? assign(added.model, added.id) : model;
+}
 
 /** Marks elements as checked by a person, without changing them. */
 export function approve(model: BuildingModel, ids: ReadonlySet<string>): BuildingModel {
@@ -437,6 +504,7 @@ export function addWall(model: BuildingModel, line: Ends, thickness: number | nu
     thickness,
     height: null,
     classification: null,
+    material: null,
     source: BY_USER,
   };
   return { model: { ...base, walls: [...base.walls, wall] }, id };
@@ -472,7 +540,7 @@ export function addOpening(
 
 export function addColumn(model: BuildingModel, shape: Column["shape"]): Added {
   const id = newId("column");
-  const column: Column = { id, shape, height: null, source: BY_USER };
+  const column: Column = { id, shape, height: null, material: null, source: BY_USER };
   return { model: { ...model, columns: [...model.columns, column] }, id };
 }
 
@@ -481,7 +549,7 @@ export function addStair(model: BuildingModel, place: Point[]): Added | null {
   const shape = straightIn(place);
   if (!shape) return null;
   const id = newId("stair");
-  const stair: Stair = { id, ...shape, step_lines: null, up: null, height: null, source: BY_USER };
+  const stair: Stair = { id, ...shape, step_lines: null, up: null, height: null, material: null, source: BY_USER };
   return { model: { ...model, stairs: [...model.stairs, stair] }, id };
 }
 

@@ -12,7 +12,7 @@ import { layerCategorySchema, pointSchema, unitSchema } from "./ir";
 export const MODEL_SCHEMA_VERSION = "1.0.0";
 
 /** Limits that keep one model small enough to check and draw interactively. */
-export const MODEL_LIMITS = { walls: 5000, openings: 5000, columns: 5000, stairs: 500, rooms: 2000 } as const;
+export const MODEL_LIMITS = { walls: 5000, openings: 5000, columns: 5000, stairs: 500, rooms: 2000, materials: 100 } as const;
 
 export const idSchema = z.string().min(1).max(64);
 const lengthSchema = z.number().positive().max(1e12);
@@ -35,6 +35,9 @@ export const sourceSchema = z.object({
 });
 export type ElementSource = z.infer<typeof sourceSchema>;
 
+/** What an element is made of. Null: as set for its kind in `finishes`. */
+const materialIdSchema = idSchema.nullable().default(null);
+
 export const wallSchema = z.object({
   id: idSchema,
   /** Centre line. Walls that meet share the point where their centre lines cross. */
@@ -46,6 +49,7 @@ export const wallSchema = z.object({
   height: lengthSchema.nullable(),
   /** Set by a person. Null: follows from the plan, see `resolution`. */
   classification: z.enum(["external", "internal"]).nullable(),
+  material: materialIdSchema,
   source: sourceSchema,
 });
 export type Wall = z.infer<typeof wallSchema>;
@@ -84,6 +88,7 @@ export const columnSchema = z.object({
   shape: columnShapeSchema,
   /** Null: the storey height. */
   height: lengthSchema.nullable(),
+  material: materialIdSchema,
   source: sourceSchema,
 });
 export type Column = z.infer<typeof columnSchema>;
@@ -116,6 +121,7 @@ export const stairSchema = z.object({
   up: z.enum(["forward", "backward"]).nullable().default(null),
   /** Height from this floor to the next. Null: `heights.stair`. */
   height: lengthSchema.nullable().default(null),
+  material: materialIdSchema,
   source: sourceSchema,
 });
 export type Stair = z.infer<typeof stairSchema>;
@@ -147,6 +153,39 @@ export const heightsSchema = z.object({
 });
 export type Heights = z.infer<typeof heightsSchema>;
 
+// --- Materials -------------------------------------------------------------------------------------
+
+export const materialSchema = z.object({
+  id: idSchema,
+  /** Also its name in the exported files, where spaces and unusual characters become "_". */
+  name: z.string().min(1).max(60),
+  /** "#a5563f", in lower case. */
+  color: z.string().regex(/^#[0-9a-f]{6}$/),
+});
+export type Material = z.infer<typeof materialSchema>;
+
+/** The material of everything of one kind that has none of its own. Null: a neutral colour. */
+export const finishesSchema = z.object({
+  external_wall: materialIdSchema,
+  internal_wall: materialIdSchema,
+  /** Walls for which the plan does not show whether they are external. */
+  wall: materialIdSchema,
+  column: materialIdSchema,
+  slab: materialIdSchema,
+  stair: materialIdSchema,
+});
+export type Finishes = z.infer<typeof finishesSchema>;
+export type FinishKind = keyof Finishes;
+
+export const NO_FINISHES: Finishes = {
+  external_wall: null,
+  internal_wall: null,
+  wall: null,
+  column: null,
+  slab: null,
+  stair: null,
+};
+
 export const buildingModelSchema = z.object({
   schema_version: z.literal(MODEL_SCHEMA_VERSION),
   unit: unitSchema,
@@ -156,6 +195,8 @@ export const buildingModelSchema = z.object({
   columns: z.array(columnSchema).max(MODEL_LIMITS.columns),
   stairs: z.array(stairSchema).max(MODEL_LIMITS.stairs),
   rooms: z.array(roomSchema).max(MODEL_LIMITS.rooms),
+  materials: z.array(materialSchema).max(MODEL_LIMITS.materials).default([]),
+  finishes: finishesSchema.default(NO_FINISHES),
 }).superRefine((model, context) => {
   const fail = (path: (string | number)[], message: string) =>
     context.addIssue({ code: "custom", path, message });
@@ -165,6 +206,17 @@ export const buildingModelSchema = z.object({
       if (seen.has(id)) fail([kind, index, "id"], "Two elements have the same ID.");
       seen.add(id);
     }
+  }
+  const materials = new Set(model.materials.map(({ id }) => id));
+  if (materials.size < model.materials.length) fail(["materials"], "Two materials have the same ID.");
+  const missing = (id: string | null) => id !== null && !materials.has(id);
+  for (const kind of ["walls", "columns", "stairs"] as const) {
+    for (const [index, { material }] of model[kind].entries()) {
+      if (missing(material)) fail([kind, index, "material"], "A material does not exist.");
+    }
+  }
+  for (const [kind, id] of Object.entries(model.finishes)) {
+    if (missing(id)) fail(["finishes", kind], "A material does not exist.");
   }
   const walls = new Set(model.walls.map((wall) => wall.id));
   for (const [index, opening] of model.openings.entries()) {

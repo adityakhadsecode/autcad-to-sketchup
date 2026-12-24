@@ -126,6 +126,8 @@ describe("reading the 3D file", () => {
   it("shows the flights and landings of a stair as one element", async () => {
     const { parts } = await readSolid(file());
     const stair = parts.find(({ kind }) => kind === "stair")!;
+    // Made of timber. The others have no material.
+    expect(stair.color).toBe("#b98a57");
     // Two flights of 8 steps, 175 mm each. The last step up is the next floor itself.
     expectBox(stair.box, at(200, 500, 0), at(2600, 3000, 2625));
     const points = stair.geometry.getAttribute("position");

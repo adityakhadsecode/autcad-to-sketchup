@@ -16,7 +16,7 @@ from xml.etree import ElementTree as ET
 
 import numpy as np
 
-from app.exporters.scene import COLORS, kinds, numbers, plain, position
+from app.exporters.scene import kinds, numbers, plain, position, surface_of, surfaces
 from app.geometry.building import KIND_NAMES, Building, Element
 
 NAMESPACE = "http://www.collada.org/2005/11/COLLADASchema"
@@ -32,16 +32,16 @@ def write_dae(building: Building, target: Path, created: datetime | None = None)
     scenes = _sub(root, "library_visual_scenes")
 
     present = kinds(building)
-    for kind in present:
-        name = plain(KIND_NAMES[kind][0])
-        effect = _sub(effects, "effect", id=f"{kind}-effect")
+    used = surfaces(building)
+    for surface in used.values():
+        effect = _sub(effects, "effect", id=f"{surface.key}-effect")
         technique = _sub(_sub(effect, "profile_COMMON"), "technique", sid="COMMON")
-        color = [*(value / 255.0 for value in COLORS[kind]), 1.0]
+        color = [*(value / 255.0 for value in surface.color), 1.0]
         _sub(_sub(_sub(technique, "lambert"), "diffuse"), "color").text = numbers(
             round(value, 4) for value in color
         )
-        material = _sub(materials, "material", id=f"{kind}-material", name=name)
-        _sub(material, "instance_effect", url=f"#{kind}-effect")
+        material = _sub(materials, "material", id=surface.key, name=plain(surface.name))
+        _sub(material, "instance_effect", url=f"#{surface.key}-effect")
 
     scene = _sub(scenes, "visual_scene", id="scene", name="Building")
     building_node = _sub(scene, "node", id="building", name="Building")
@@ -53,7 +53,8 @@ def write_dae(building: Building, target: Path, created: datetime | None = None)
         node = _sub(nodes, "node", id=key, name=name)
         instance = _sub(node, "instance_geometry", url=f"#{key}-mesh")
         binding = _sub(_sub(instance, "bind_material"), "technique_common")
-        _sub(binding, "instance_material", symbol="surface", target=f"#{element.kind}-material")
+        surface = used[surface_of(element)]
+        _sub(binding, "instance_material", symbol="surface", target=f"#{surface.key}")
         _refer(groups[element.kind], name, key, place)
     for kind, group in groups.items():
         name = plain(KIND_NAMES[kind][1])

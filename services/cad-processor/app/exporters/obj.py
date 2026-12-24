@@ -8,8 +8,8 @@ import math
 import zipfile
 from pathlib import Path
 
-from app.exporters.scene import COLORS, kinds, numbers, plain, position
-from app.geometry.building import KIND_NAMES, Building
+from app.exporters.scene import numbers, plain, position, surface_of, surfaces
+from app.geometry.building import Building
 from app.geometry.solid import Face, Solid
 
 #: The oldest date that a ZIP file can hold. The same building always gives the same file.
@@ -29,9 +29,9 @@ def write_obj(building: Building, target: Path) -> None:
 
 def _colors(building: Building) -> list[str]:
     lines = []
-    for kind in kinds(building):
-        color = numbers(round(value / 255.0, 4) for value in COLORS[kind])
-        lines += [f"newmtl {plain(KIND_NAMES[kind][0])}", f"Kd {color}", "Ks 0 0 0", "illum 1", ""]
+    for surface in surfaces(building).values():
+        color = numbers(round(value / 255.0, 4) for value in surface.color)
+        lines += [f"newmtl {plain(surface.name)}", f"Kd {color}", "Ks 0 0 0", "illum 1", ""]
     return lines
 
 
@@ -39,6 +39,7 @@ def _shapes(building: Building) -> list[str]:
     lines = ["# Planform. Units: metres. Up: Y. North: -Z.", "mtllib building.mtl"]
     x, y = position(building)
     vertices = normals = 1
+    used = surfaces(building)
     for element in building.elements:
         solid, name = element.solid, plain(element.name)
         # Some programs look for objects, others for groups.
@@ -48,7 +49,7 @@ def _shapes(building: Building) -> list[str]:
         lines += [
             f"vn {numbers((a, up, -b))}" for a, b, up in (face.normal for face in solid.faces)
         ]
-        lines.append(f"usemtl {plain(KIND_NAMES[element.kind][0])}")
+        lines.append(f"usemtl {plain(used[surface_of(element)].name)}")
         for index, polygon in _polygons(solid):
             corners = " ".join(f"{corner + vertices}//{index + normals}" for corner in polygon)
             lines.append(f"f {corners}")

@@ -7,16 +7,16 @@ import trimesh
 from trimesh.visual import TextureVisuals
 from trimesh.visual.material import PBRMaterial
 
-from app.exporters.scene import COLORS, position
+from app.exporters.scene import position, surface_of, surfaces
 from app.geometry.building import KIND_NAMES, Building, Element
 from app.schemas.solid import CutOpening, SolidExtras
 
 
-def _linear(color: tuple[int, int, int]) -> list[int]:
+def _linear(color: tuple[int, int, int]) -> list[float]:
     """The amount of light that a screen colour stands for, which is what glTF stores."""
     values = [value / 255.0 for value in color]
     return [
-        round(255 * (value / 12.92 if value <= 0.04045 else ((value + 0.055) / 1.055) ** 2.4))
+        round(value / 12.92 if value <= 0.04045 else ((value + 0.055) / 1.055) ** 2.4, 6)
         for value in values
     ]
 
@@ -52,22 +52,22 @@ def write_glb(building: Building, target: Path) -> None:
     place[:3, 3] = _y_up(np.array([[*position(building), 0.0]]))[0]
     scene.graph.update(frame_from="world", frame_to="Building", matrix=place)
 
-    materials = {}
+    used = surfaces(building)
+    materials = {
+        source: PBRMaterial(name=surface.name, metallicFactor=0.0, roughnessFactor=0.9)
+        for source, surface in used.items()
+    }
+    groups = set()
     for element in building.elements:
-        single, group = KIND_NAMES[element.kind]
-        if element.kind not in materials:
-            materials[element.kind] = PBRMaterial(
-                name=single,
-                baseColorFactor=[*_linear(COLORS[element.kind]), 255],
-                metallicFactor=0.0,
-                roughnessFactor=0.9,
-            )
+        group = KIND_NAMES[element.kind][1]
+        if group not in groups:
+            groups.add(group)
             scene.graph.update(frame_from="Building", frame_to=group, matrix=np.eye(4))
         mesh = trimesh.Trimesh(
             _y_up(element.solid.vertices * scale),
             element.solid.triangles,
             process=False,
-            visual=TextureVisuals(material=materials[element.kind]),
+            visual=TextureVisuals(material=materials[surface_of(element)]),
         )
         scene.add_geometry(
             mesh,
@@ -76,4 +76,11 @@ def write_glb(building: Building, target: Path) -> None:
             parent_node_name=group,
             metadata=_extras(element, scale).model_dump(exclude_defaults=True),
         )
-    target.write_bytes(scene.export(file_type="glb"))
+    colors = {surface.name: [*_linear(surface.color), 1.0] for surface in used.values()}
+
+    def set_colors(tree: dict) -> None:
+        """trimesh rounds colours to 8 bits, which changes dark ones visibly."""
+        for material in tree["materials"]:
+            material["pbrMetallicRoughness"]["baseColorFactor"] = colors[material["name"]]
+
+    target.write_bytes(scene.export(file_type="glb", tree_postprocessor=set_colors))

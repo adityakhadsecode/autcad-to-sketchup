@@ -9,6 +9,7 @@ import { elementsOf } from "@/features/plan/edit";
 import type { EditorState, PlanEditor } from "@/features/plan/editor";
 import { ElementPanel } from "@/features/plan/element-panel";
 import { HeightsPanel } from "@/features/plan/heights-panel";
+import { MaterialsPanel } from "@/features/plan/materials-panel";
 import { TOOL_INFO } from "@/features/plan/names";
 import { PlanProblem, PlanProgress } from "@/features/plan/plan-messages";
 import { PlanSummary, countElements } from "@/features/plan/plan-summary";
@@ -388,6 +389,9 @@ export function DrawingWorkspace({ project, ir }: { project: Project; ir: Drawin
               )}
               {view === "plan" && state.selection.size === 0 && (
                 <PlanSummary model={state.model} resolution={state.resolution} />
+              )}
+              {view === "solid" && (
+                <MaterialsPanel editor={editor} model={state.model} resolution={state.resolution} />
               )}
               <HeightsPanel editor={editor} state={state} unit={state.model.unit} />
               {build && (view === "plan" || project.solid) && (

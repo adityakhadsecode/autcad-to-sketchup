@@ -1,4 +1,5 @@
 import type { BuildingModel, Opening, Point, Wall } from "@planform/shared";
+import { NO_FINISHES } from "@planform/shared";
 
 const source = { method: "rules" as const, confidence: 0.9, entity_ids: ["e1"], evidence: ["Two lines"] };
 
@@ -9,6 +10,7 @@ export const wall = (id: string, start: Point, end: Point, thickness: number | n
   thickness,
   height: null,
   classification: null,
+  material: null,
   source,
 });
 
@@ -34,6 +36,8 @@ export const model = (walls: Wall[], openings: Opening[] = []): BuildingModel =>
   columns: [],
   stairs: [],
   rooms: [],
+  materials: [],
+  finishes: NO_FINISHES,
 });
 
 /** Two rooms, 6 × 4 m together, with a wall between them at x = 4000 and a door in it. */

@@ -1,5 +1,6 @@
 """The files for other programs, read again by readers that others wrote."""
 
+import json
 import zipfile
 from datetime import UTC, datetime
 
@@ -12,7 +13,7 @@ from lxml import etree
 from app.exporters.dae import NAMESPACE, write_dae
 from app.exporters.files import WRITERS, write_files
 from app.exporters.obj import write_obj
-from app.exporters.scene import COLORS, offset
+from app.exporters.scene import COLORS, offset, plain, surfaces
 from app.geometry.building import Building, build
 from app.schemas import model as m
 from app.schemas.ir import MM_PER_UNIT
@@ -295,3 +296,167 @@ def test_walls_that_nearly_meet_get_no_tiny_edges():
         assert element.solid.finest() >= 0.03
         assert element.solid.problems() == []
     assert not any("too fine" in note for note in building.notes)
+
+
+# --- Materials ---
+
+
+def painted(materials: list[tuple[str, str, str]], finishes: dict, own: dict) -> Building:
+    """The building with everything, with materials for kinds and for single elements."""
+    plan = with_heights(
+        model(house(), columns=[column("post", 1500, 2000)]), slab=200, stair=3000, stair_slab=150
+    )
+    plan.stairs.append(stair([flight((3600, 500), (3600, 3000), risers=11)]))
+    plan.materials = [m.Material(id=key, name=name, color=color) for key, name, color in materials]
+    plan.finishes = m.Finishes(**finishes)
+    for item in (*plan.walls, *plan.columns, *plan.stairs):
+        item.material = own.get(item.id)
+    return build(plan)
+
+
+def read_materials(name: str, building: Building, folder) -> dict[str, tuple[str, list[int]]]:
+    """The name and the colour of the material of each element, read from a file."""
+    target = folder / f"building.{name}"
+    WRITERS[name](building, target)
+    if name == "dae":
+        document = collada.Collada(str(target))
+        return {
+            bound.original.name: (
+                part.material.name,
+                [round(255 * value) for value in part.material.effect.diffuse[:3]],
+            )
+            for bound in document.scene.objects("geometry")
+            for part in bound.primitives()
+        }
+    if name == "obj":
+        with zipfile.ZipFile(target) as archive:
+            shapes = archive.read("building.obj").decode().splitlines()
+            colors = archive.read("building.mtl").decode().split("newmtl ")[1:]
+        values = {
+            entry.split()[0]: [round(255 * float(value)) for value in entry.split()[2:5]]
+            for entry in colors
+        }
+        assert len(values) == len(colors)
+        objects = [line[2:] for line in shapes if line.startswith("o ")]
+        used = [line[7:] for line in shapes if line.startswith("usemtl ")]
+        return {item: (key, values[key]) for item, key in zip(objects, used, strict=True)}
+    data = target.read_bytes()
+    tree = json.loads(data[20 : 20 + int.from_bytes(data[12:16], "little")])
+    result = {}
+    for node in tree["nodes"]:
+        if "mesh" in node:
+            (primitive,) = tree["meshes"][node["mesh"]]["primitives"]
+            material = tree["materials"][primitive["material"]]
+            light = material["pbrMetallicRoughness"].get("baseColorFactor", [1, 1, 1])[:3]
+            screen = [
+                12.92 * value if value <= 0.0031308 else 1.055 * value ** (1 / 2.4) - 0.055
+                for value in light
+            ]
+            result[plain(node["name"])] = (
+                plain(material["name"]),
+                [round(255 * value) for value in screen],
+            )
+    return result
+
+
+@pytest.mark.parametrize("name", WRITERS)
+def test_materials_of_elements_and_kinds_are_in_every_format(tmp_path, name):
+    building = painted(
+        [("a", "Red brick", "#a5563f"), ("b", "Concrete", "#808080"), ("c", "Unused", "#123456")],
+        {"external_wall": "a", "slab": "b", "stair": "a"},
+        {"o1": "b", "s": "b"},
+    )
+    found = read_materials(name, building, tmp_path)
+    brick, concrete = ("Red_brick", [165, 86, 63]), ("Concrete", [128, 128, 128])
+    expected = {
+        "External_wall_1": brick,
+        # Its own material wins.
+        "External_wall_2": concrete,
+        "External_wall_3": brick,
+        "External_wall_4": brick,
+        "Internal_wall_1": ("Internal_wall", [*COLORS["internal_wall"]]),
+        "Column_1": ("Column", [*COLORS["column"]]),
+        "Floor_1": concrete,
+        "Stair_1": concrete,
+    }
+    assert {key: value[0] for key, value in found.items()} == {
+        key: value[0] for key, value in expected.items()
+    }
+    for key, (_, color) in found.items():
+        assert color == expected[key][1]
+
+
+@pytest.mark.parametrize("name", WRITERS)
+def test_materials_stay_apart_when_their_names_do_not(tmp_path, name):
+    """Names come from people: the same twice, one that a kind has as well, and other scripts."""
+    names = ["Column", "column", "Red brick", "Red\nbrick", "½ stone & <b>", "ईंट", "木材 1", "\x00"]
+    materials = [(f"m{index}", item, f"#0000{index:02x}") for index, item in enumerate(names)]
+    walls = ["o0", "o1", "o2", "o3", "inner"]
+    building = painted(
+        materials,
+        {"slab": "m5", "stair": "m6"},
+        {key: f"m{index}" for index, key in enumerate(walls)},
+    )
+    found = read_materials(name, building, tmp_path)
+    assert len({value[0] for value in found.values()}) == 8
+    assert found["Column_1"][0].startswith("Column")
+    assert found["Floor_1"][0] == "ईंट"
+    assert found["Stair_1"][0] == "木材_1"
+    if name == "dae":
+        assert rules(tmp_path / "building.dae") >= SKETCHUP_M
+
+
+def test_names_only_keep_characters_that_a_schema_accepts():
+    """SketchUp checks a file against the schema. One wrong character is enough to refuse it."""
+    schema = etree.XMLSchema(
+        etree.XML(
+            '<schema xmlns="http://www.w3.org/2001/XMLSchema">'
+            '<element name="n" type="NCName"/></schema>'
+        )
+    )
+    checked = 0
+    for code in range(0x20, 0x10000):
+        for text in (chr(code), f"a{chr(code)}"):
+            result = plain(text)
+            assert " " not in result
+            if chr(code) in result and not chr(code).isascii():
+                node = etree.Element("n")
+                node.text = result
+                assert schema.validate(node), hex(code)
+                checked += 1
+    assert checked > 60_000
+
+
+def test_equal_materials_are_one(tmp_path):
+    building = painted(
+        [("a", "Brick", "#a5563f")], {"external_wall": "a", "internal_wall": "a"}, {}
+    )
+    assert [surface.name for surface in surfaces(building).values()] == [
+        "Brick",
+        "Column",
+        "Floor",
+        "Stair",
+    ]
+
+
+def test_a_material_that_does_not_exist_is_ignored():
+    building = painted([], {"slab": "gone"}, {"o0": "gone"})
+    assert all(element.material is None for element in building.elements)
+
+
+@pytest.mark.parametrize("name", WRITERS)
+def test_every_shade_is_kept_exactly(tmp_path, name):
+    walls = ["o0", "o1", "o2", "o3", "inner", "post", "s"]
+    for start in range(0, 256, len(walls)):
+        shades = [min(start + index, 255) for index in range(len(walls))]
+        building = painted(
+            [
+                (f"m{at}", f"Shade {at}", f"#{at:02x}{255 - at:02x}{at // 2:02x}")
+                for at in {*shades}
+            ],
+            {},
+            {key: f"m{at}" for key, at in zip(walls, shades, strict=True)},
+        )
+        found = dict(read_materials(name, building, tmp_path).values())
+        for at in shades:
+            assert found[f"Shade_{at}"] == [at, 255 - at, at // 2]

@@ -53,7 +53,7 @@ export function PartsPanel({ parts, model, hidden, onHidden, selection, onSelect
           <Kind
             key={kind}
             name={KIND_NAMES[kind]}
-            color={members[0]!.color}
+            colors={[...new Set(members.map(({ color }) => color))]}
             members={members}
             shown={members.filter((part) => !isHidden(part)).length}
             hasSelection={members.some(
@@ -82,9 +82,14 @@ export function PartsPanel({ parts, model, hidden, onHidden, selection, onSelect
   );
 }
 
-function Kind({ name, color, members, shown, hasSelection, onShow, onOnly, children }: {
+/** Shows the first two colours side by side, as there is no room for more. */
+const swatch = ([first, second]: readonly string[]) =>
+  second ? `linear-gradient(135deg, ${first} 50%, ${second} 50%)` : first;
+
+function Kind({ name, colors, members, shown, hasSelection, onShow, onOnly, children }: {
   name: string;
-  color: string;
+  /** More than one if not all have the same material. */
+  colors: readonly string[];
   members: readonly Part[];
   shown: number;
   hasSelection: boolean;
@@ -116,7 +121,7 @@ function Kind({ name, color, members, shown, hasSelection, onShow, onOnly, child
             onChange={() => onShow(!all)}
             className="size-3.5 shrink-0 accent-action"
           />
-          <span aria-hidden="true" className="size-3.5 shrink-0 rounded-xs border border-edge" style={{ background: color }} />
+          <span aria-hidden="true" className="size-3.5 shrink-0 rounded-xs border border-edge" style={{ background: swatch(colors) }} />
           <span className={`min-w-0 flex-1 text-sm leading-5.5 ${shown ? "" : "text-faint"} ${hasSelection ? "text-accent" : ""}`}>
             {name}
           </span>

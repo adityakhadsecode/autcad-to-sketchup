@@ -7,7 +7,7 @@
 | 3 3D generation | **Done on generated plans**, 24 December 2026. Not yet opened in SketchUp |
 | 4 3D viewer | **Done**, 24 December 2026. Materials moved to Phase 6 |
 | 5 Export | **Done except for the test in SketchUp itself**, 24 December 2026 |
-| 6 Advanced features, including DWG | **In progress.** Stairs are done |
+| 6 Advanced features, including DWG | **In progress.** Stairs and materials are done |
 
 ## Phase 6: Advanced features
 
@@ -27,7 +27,7 @@ One feature at a time, in the order of the [plan](implementation-plan.md#phase-6
 | Check | Result |
 |---|---|
 | 1,500 generated drawings of stairs that were not used for tuning, in five forms, at any angle and in five units | Form, size and steps right in 1,494. The direction was right wherever the drawing shows it, and never given where it does not |
-| 720 complete plans, compared with the version before stairs | The same result for every plan |
+| 720 drawings of complete plans, compared with the version before stairs | The same scores in every style |
 | 40 random stairs, solid and with a slab | All closed, with the right volume and height |
 | `samples/house.dxf` opened in Blender | 11 objects with the same volume, place and size in all three formats |
 
@@ -42,6 +42,38 @@ Known limits:
 - No railings, and no opening in the floor above. There is only one floor per file.
 - A stair that fills a room is taken as the drawing shows it. Its number of steps has to be checked by a person, as the
   first or last line can be missing where it meets a wall.
+
+### Materials
+
+- **For a kind**, such as all external walls, in the 3D view. **For one or several elements** in their properties, in the
+  plan and in 3D. The material of an element wins over that of its kind.
+- **Eight common ones** to start from, such as brick, concrete and timber. Each can be renamed and get another colour, and
+  own ones can be added.
+- **In all three files** under the same name, so that a material can be changed once in SketchUp for everything
+  that is made of it. Without a material, an element keeps the neutral colour of its kind.
+- Deleting a material takes it off everything. Every step can be undone. Plans from before materials still open.
+
+| Check | Result |
+|---|---|
+| The material and colour of every element, read back from each format | As chosen, for all 256 shades of each format |
+| Names that are used twice, contain symbols or line breaks, or are in Hindi or Chinese | Kept apart in every format. The DAE file stays valid |
+| Every character of the basic Unicode plane, in a name | Only those stay that the official schema language accepts |
+| `samples/house.dxf` with four materials, opened in Blender 4.2 | All 11 objects have the right material in all three formats |
+
+What the tests found:
+
+- The GLB file rounded colours to 8 bits of light, which changed dark ones visibly. They are exact now.
+- **A page could wait for its plan forever.** If someone's page asked for the project at the very moment the file had been
+  read, it was told that nothing else would follow. This had been there since Phase 2 and showed once in a browser test.
+  The project is now read in one step, and a test forces that moment.
+
+Known limits:
+
+- A material is a name and a colour. There are no textures.
+- One material for a whole element. A wall cannot be brick outside and plaster inside; that has to be painted in
+  SketchUp.
+- Doors and windows are openings without leaves or glass, so they have no material.
+- Finding the walls again replaces the plan, and its materials with it. The page asks before.
 
 ## Phase 5: Export
 
@@ -65,7 +97,7 @@ Known limits:
 | Browser tests against all three services and a production build | 33 pass, 4 of them for the export. They download every format and look inside |
 | DAE files against the official COLLADA 1.4.1 schema, which SketchUp also uses | Valid, also for 50 inaccurate drawings |
 | The accuracy test of Phase 3 on 39 plans in 19 forms, with the files read again | 741 of 741 built. The three formats have the same accuracy |
-| The sample opened in Blender 4.2 and in Three.js | 14 objects with the same volume, place and size in all formats. Colours as on the screen, except DAE in Blender, see below |
+| The sample opened in Blender 4.2 and in Three.js | 14 objects with the same volume, place and size in all formats. In Blender, only the GLB file has the colours of the screen, see below |
 | 600 random buildings with inaccurate corners | Three still have details that are too fine for SketchUp. Before, it was about two in three |
 | 400 more random buildings | All built |
 | A model with 1,012 walls and 1,012 openings | 4.2 s to build, 0.9 s to write. DAE 2.3 MB, GLB 0.8 MB, OBJ 0.3 MB |
@@ -87,11 +119,12 @@ Known limits:
 
 - SketchUp does not take over the names of elements from DAE files. The elements stay separate, and the kinds
   have different colours.
-- Blender 4.2 shows DAE files without colours. The file is built like SketchUp's own, so this was left as it is:
-  GLB is the better file for Blender.
+- Blender 4.2 shows DAE files without colours, and those of OBJ files too pale. The DAE file is built like
+  SketchUp's own, and the OBJ format does not say what its colours mean, so this was left as it is: GLB is the better
+  file for Blender.
 - In inaccurate drawings, about 3 % of the faces have a point up to 0.8 mm off their plane. SketchUp may show a
   line across such a face.
-- Colours only tell the kinds apart. Real materials are part of Phase 6.
+- Colours only told the kinds apart. Materials came with Phase 6.
 
 ## Phase 4: 3D viewer
 

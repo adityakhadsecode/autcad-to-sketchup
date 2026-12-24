@@ -245,7 +245,7 @@ Building                 position of the building
 
 Coordinates in the file have 32 bits. They are relative to the middle of the building, whose position is in the
 `Building` node. A drawing that is far away from its origin is also moved by whole kilometres, which
-`offset` in the summary records. Colours only tell the kinds apart; materials belong to Phase 6.
+`offset` in the summary records. Colours are written with six decimals, as rounding them to 8 bits of light changes dark ones.
 
 `openings` lists the doors, windows and passages of a wall as they were cut: ID, kind, the four corners in the
 plan, bottom and top, in the coordinates of the wall's mesh. The schema is `solidExtrasSchema` in
@@ -257,7 +257,15 @@ to its elements. The import option "Merge Coplanar Faces", on by default, remove
 face. Names have underscores instead of spaces, because the format allows none. SketchUp does not take over
 names from DAE files, but the kinds can be told apart by their material.
 
-**OBJ.** The format knows neither units nor which way is up, so a comment in the file says it.
+**OBJ.** The format knows neither units nor which way is up, so a comment in the file says it. It does not say
+either what its colours mean. Blender takes them for amounts of light and shows them too pale; for Blender, GLB is the
+better file.
+
+**Materials.** An element has its own material, else that of its kind (`finishes` in the building model), else the
+neutral colour of its kind. The files hold one material for each that is used, never one per element. Two materials with
+the same name get a number in the files. In DAE and OBJ, a name only keeps letters, digits, `.`, `-` and `_`: letters
+of any common script stay, and everything else becomes `_`. An invalid name would make SketchUp refuse the whole file.
+A material is a name and a colour, for all faces of an element.
 
 ### SketchUp editions
 

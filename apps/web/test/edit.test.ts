@@ -253,7 +253,7 @@ describe("values", () => {
     const at: Point = [100, 200];
     const base = {
       ...house(),
-      columns: [{ id: "c", shape: { type: "circle" as const, center: at, radius: 150 }, height: null, source: house().walls[0]!.source }],
+      columns: [{ id: "c", shape: { type: "circle" as const, center: at, radius: 150 }, height: null, material: null, source: house().walls[0]!.source }],
       rooms: [{ id: "r", name: "Bath", anchor: at, source: house().walls[0]!.source }],
     };
     expect(moveElement(base, "c", [10, 20]).columns[0]!.shape).toMatchObject({ center: [110, 220] });

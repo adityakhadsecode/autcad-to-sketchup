@@ -195,6 +195,15 @@ left out of the 3D model instead of stopping it, because the rest of the buildin
 A stair is one element in the plan and in the viewer, but each flight and landing is a solid of its own in the files.
 Steps that share only an edge with the flight next to them would not be a valid solid otherwise.
 
+### D23. A material is set for a kind, and an element can differ
+Setting it on every wall would be work for people and would miss walls that are drawn later. So `finishes` in the
+building model names the material of each kind, and an element has a material only where it differs. Both refer to a
+list of materials by ID, so renaming or recolouring one is a single change, in the page as well as in SketchUp. The fields have
+defaults: plans that were stored before still open.
+
+A material is chosen by a person and never guessed from hatches or layer names. There are no textures: their scale and
+direction on a wall would have to be set as well, and SketchUp does that better.
+
 ## Trust boundaries
 
 1. **Browser → Worker.** Session cookie, Origin check on writes, Zod-validated bodies, ownership check

@@ -88,6 +88,8 @@ class Element:
     openings: list[tuple[Cut, Polygon]] = field(default_factory=list)
     #: The name of the stair, if this is only a part of one.
     part_of: str | None = None
+    #: What the user chose for it or for its kind. None: the colour of the kind.
+    material: m.Material | None = None
 
 
 @dataclass(frozen=True)
@@ -129,6 +131,21 @@ class Building:
         return width, depth, height
 
 
+class Materials:
+    """Finds the material of an element: its own, else the one of its kind."""
+
+    def __init__(self, model: m.BuildingModel) -> None:
+        self._known = {material.id: material for material in model.materials}
+        self._own = {
+            item.id: item.material for item in (*model.walls, *model.columns, *model.stairs)
+        }
+        self._finishes = model.finishes
+
+    def of(self, kind: SolidKind, element_id: str | None) -> m.Material | None:
+        chosen = (element_id and self._own.get(element_id)) or getattr(self._finishes, kind)
+        return self._known.get(chosen) if chosen else None
+
+
 def build(model: m.BuildingModel) -> Building:
     plan = build_plan(model)
     resolution = resolve(model, plan)
@@ -138,6 +155,7 @@ def build(model: m.BuildingModel) -> Building:
     cuts = _cut_openings(model, plan, walls, mm)
     slabs, notes = _slabs(model, plan)
     exposure = {item.wall_id: item.exposure for item in resolution.walls}
+    materials = Materials(model)
 
     planned: list[tuple[str | None, SolidKind, list[Layer], list[tuple[Cut, Polygon]]]] = []
     for wall, layers, openings in zip(model.walls, walls, cuts, strict=True):
@@ -165,7 +183,8 @@ def build(model: m.BuildingModel) -> Building:
             continue
         too_fine += solid.finest() < FINEST_MM * mm
         name = f"{KIND_NAMES[kind][0]} {next(counters[kind])}"
-        elements.append(Element(element_id, kind, name, solid, openings))
+        material = materials.of(kind, element_id)
+        elements.append(Element(element_id, kind, name, solid, openings, material=material))
     if not elements:
         raise ProcessingError("model_incomplete", "There are no walls or columns to build.")
 
@@ -178,7 +197,7 @@ def build(model: m.BuildingModel) -> Building:
         )
     if model.openings:
         notes.append("Doors and windows are openings, without leaves, frames or glass.")
-    stairs, left_out = _stairs(model, plan)
+    stairs, left_out = _stairs(model, plan, materials)
     elements += stairs
     notes += left_out
     return Building(model.unit, plan.origin, elements, len(model.openings), notes)
@@ -229,7 +248,9 @@ def _place(model: m.BuildingModel, element_id: str | None) -> str:
 # --- Stairs ---
 
 
-def _stairs(model: m.BuildingModel, plan: PlanGeometry) -> tuple[list[Element], list[str]]:
+def _stairs(
+    model: m.BuildingModel, plan: PlanGeometry, materials: Materials
+) -> tuple[list[Element], list[str]]:
     """Unlike walls, a stair that is not complete does not keep the others from being built."""
     elements: list[Element] = []
     unknown = without_height = 0
@@ -257,6 +278,7 @@ def _stairs(model: m.BuildingModel, plan: PlanGeometry) -> tuple[list[Element], 
                     f"{name} {part.name}".strip(),
                     part.solid,
                     part_of=name if part.name else None,
+                    material=materials.of("stair", stair.id),
                 )
             )
     notes = []

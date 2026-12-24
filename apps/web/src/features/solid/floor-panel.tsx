@@ -5,8 +5,9 @@ import { Button } from "@/components/button";
 import { LengthField } from "@/components/fields";
 import { Icon } from "@/components/icons";
 import { Section } from "@/features/drawing/section";
-import { setHeights } from "@/features/plan/edit";
+import { setFinish, setHeights } from "@/features/plan/edit";
 import type { EditorState, PlanEditor } from "@/features/plan/editor";
+import { MaterialSelect } from "@/features/plan/materials-panel";
 
 /** Properties of a selected floor. It is not an element of the plan, but follows from the walls. */
 export function FloorPanel({ editor, state, unit, onShow, onClear }: {
@@ -37,6 +38,14 @@ export function FloorPanel({ editor, state, unit, onShow, onClear }: {
         empty="No floor"
         hint="Of all floors. Empty removes them."
         onChange={(slab) => editor.apply((model) => setHeights(model, { slab }))}
+      />
+      <MaterialSelect
+        editor={editor}
+        model={state.model}
+        label="Material"
+        value={state.model.finishes.slab}
+        none="None"
+        assign={(model, id) => setFinish(model, "slab", id)}
       />
       <p className="mt-1.5 text-sm text-muted">
         The outline follows the outer faces of the walls. Move those to change it.

@@ -7,6 +7,7 @@ import type {
   JobMessage,
   Project,
 } from "@planform/shared";
+import { NO_FINISHES } from "@planform/shared";
 import { expect, vi } from "vitest";
 import type { Env } from "../src/env";
 import worker from "../src/index";
@@ -143,6 +144,7 @@ export function buildingModel(walls = 1): BuildingModel {
       thickness: 200,
       height: null,
       classification: null,
+      material: null,
       source,
     })),
     openings: walls
@@ -163,6 +165,8 @@ export function buildingModel(walls = 1): BuildingModel {
     columns: [],
     stairs: [],
     rooms: [],
+    materials: [],
+    finishes: NO_FINISHES,
   };
 }
 

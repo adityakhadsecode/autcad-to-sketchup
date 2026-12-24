@@ -28,6 +28,11 @@ these editions.
 Stairs climb 2.8 and Stair slab 0.15. Expected: two flights and a landing, each its own component, steps of 175 mm, and no
 gaps where the flights meet the landing.
 
+**Materials.** In the same project, choose Brick for the external walls and Concrete for the floors in the 3D view, select
+the stair and choose Timber, then export again. Expected: these three and "Internal_wall" in the Materials panel of the
+model, with the colours of the 3D view, each on the right elements. Change the colour of Brick in SketchUp: all external
+walls follow.
+
 **Please note** the edition and version of SketchUp, the system, and a screenshot of anything unexpected.
 
 A second test with a real plan is worth more than the sample: walls that do not meet exactly are where faces would

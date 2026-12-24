@@ -38,6 +38,7 @@ class Wall(Model):
     thickness: Length | None
     height: Length | None = None
     classification: Literal["external", "internal"] | None = None
+    material: Id | None = None
     source: Source
 
 
@@ -76,6 +77,7 @@ class Column(Model):
     id: Id
     shape: Annotated[PolygonShape | CircleShape, Field(discriminator="type")]
     height: Length | None = None
+    material: Id | None = None
     source: Source
 
 
@@ -97,6 +99,7 @@ class Stair(Model):
     landings: list[Outline] = Field(default_factory=list, max_length=9)
     up: Literal["forward", "backward"] | None = None
     height: Length | None = None
+    material: Id | None = None
     source: Source
 
     @model_validator(mode="after")
@@ -126,6 +129,23 @@ class Heights(Model):
     stair_slab: Length | None = None
 
 
+class Material(Model):
+    id: Id
+    name: str = Field(min_length=1, max_length=60)
+    color: str = Field(pattern="^#[0-9a-f]{6}$")
+
+
+class Finishes(Model):
+    """The material of all elements of a kind that have none of their own."""
+
+    external_wall: Id | None = None
+    internal_wall: Id | None = None
+    wall: Id | None = None
+    column: Id | None = None
+    slab: Id | None = None
+    stair: Id | None = None
+
+
 class BuildingModel(Model):
     schema_version: Literal["1.0.0"] = SCHEMA_VERSION
     unit: Unit
@@ -135,6 +155,8 @@ class BuildingModel(Model):
     columns: list[Column] = Field(max_length=MAX_ELEMENTS)
     stairs: list[Stair] = Field(max_length=500)
     rooms: list[Room] = Field(max_length=2000)
+    materials: list[Material] = Field(default_factory=list, max_length=100)
+    finishes: Finishes = Field(default_factory=Finishes)
 
 
 # --- Resolution ---

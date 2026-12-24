@@ -13,7 +13,7 @@ from app.geometry.building import build
 from app.geometry.plan import resolve
 from app.job import COMMANDS
 from app.pipeline import parse_drawing, summarize
-from app.schemas.model import DetectionOptions, Heights
+from app.schemas.model import DetectionOptions, Finishes, Heights, Material
 from tests.conftest import REPO, SAMPLES
 from tests.test_building import column, with_heights
 from tests.test_plan import house, model, opening, wall
@@ -109,6 +109,9 @@ def test_the_web_app_is_tested_with_a_current_file(tmp_path):
     ]
     landing = [(200, 2180), (2600, 2180), (2600, 3000), (200, 3000)]
     plan.stairs.append(stair(flights, [[(x + a, y + b) for a, b in landing]], name="up"))
+    plan.materials = [Material(id="timber", name="Timber", color="#b98a57")]
+    plan.finishes = Finishes(stair="timber")
+    assert list(validator("building-model.schema.json").iter_errors(dumped(plan))) == []
     building = build(plan)
     fixture = REPO / "apps" / "web" / "test" / "files" / "house.glb"
     write_glb(building, tmp_path / "house.glb")

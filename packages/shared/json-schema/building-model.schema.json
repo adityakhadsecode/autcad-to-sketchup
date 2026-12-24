@@ -220,6 +220,19 @@
               }
             ]
           },
+          "material": {
+            "default": null,
+            "anyOf": [
+              {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 64
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "source": {
             "type": "object",
             "properties": {
@@ -269,6 +282,7 @@
           "thickness",
           "height",
           "classification",
+          "material",
           "source"
         ],
         "additionalProperties": false
@@ -522,6 +536,19 @@
               }
             ]
           },
+          "material": {
+            "default": null,
+            "anyOf": [
+              {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 64
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "source": {
             "type": "object",
             "properties": {
@@ -568,6 +595,7 @@
           "id",
           "shape",
           "height",
+          "material",
           "source"
         ],
         "additionalProperties": false
@@ -745,6 +773,19 @@
               }
             ]
           },
+          "material": {
+            "default": null,
+            "anyOf": [
+              {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 64
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "source": {
             "type": "object",
             "properties": {
@@ -795,6 +836,7 @@
           "landings",
           "up",
           "height",
+          "material",
           "source"
         ],
         "additionalProperties": false
@@ -884,6 +926,136 @@
         ],
         "additionalProperties": false
       }
+    },
+    "materials": {
+      "default": [],
+      "maxItems": 100,
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 64
+          },
+          "name": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 60
+          },
+          "color": {
+            "type": "string",
+            "pattern": "^#[0-9a-f]{6}$"
+          }
+        },
+        "required": [
+          "id",
+          "name",
+          "color"
+        ],
+        "additionalProperties": false
+      }
+    },
+    "finishes": {
+      "default": {
+        "external_wall": null,
+        "internal_wall": null,
+        "wall": null,
+        "column": null,
+        "slab": null,
+        "stair": null
+      },
+      "type": "object",
+      "properties": {
+        "external_wall": {
+          "default": null,
+          "anyOf": [
+            {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 64
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "internal_wall": {
+          "default": null,
+          "anyOf": [
+            {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 64
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "wall": {
+          "default": null,
+          "anyOf": [
+            {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 64
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "column": {
+          "default": null,
+          "anyOf": [
+            {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 64
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "slab": {
+          "default": null,
+          "anyOf": [
+            {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 64
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "stair": {
+          "default": null,
+          "anyOf": [
+            {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 64
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "external_wall",
+        "internal_wall",
+        "wall",
+        "column",
+        "slab",
+        "stair"
+      ],
+      "additionalProperties": false
     }
   },
   "required": [
@@ -894,7 +1066,9 @@
     "openings",
     "columns",
     "stairs",
-    "rooms"
+    "rooms",
+    "materials",
+    "finishes"
   ],
   "additionalProperties": false
 }

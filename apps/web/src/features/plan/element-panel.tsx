@@ -3,6 +3,7 @@
 import {
   type BuildingModel,
   type Column,
+  type FinishKind,
   type Opening,
   type OpeningKind,
   type Room,
@@ -21,6 +22,7 @@ import {
   type ModelElement,
   type Side,
   approve,
+  assignMaterial,
   elementsOf,
   findWall,
   moveElement,
@@ -39,6 +41,8 @@ import {
 } from "./edit";
 import type { EditorState, PlanEditor } from "./editor";
 import { lengthOf } from "./lines";
+import { findMaterial, wallKind } from "./materials";
+import { MaterialSelect } from "./materials-panel";
 import { ELEMENT_NAMES, OPENING_NAMES } from "./names";
 import { isUncertain } from "./review";
 import { type Edge, STAIR_FORMS, type StairForm, endsOf, sizesOf, stepSize } from "./stairs";
@@ -102,6 +106,7 @@ export function ElementPanel({ editor, state, unit, onShow }: Props) {
       ) : (
         <RoomFields key={first.element.id} {...props} room={first.element} />
       )}
+      <MaterialField editor={editor} state={state} items={items} />
       <Origin editor={editor} items={items} />
     </Section>
   );
@@ -117,6 +122,34 @@ function titleOf(items: readonly ModelElement[]): string {
   }
   const [one, many] = ELEMENT_NAMES[first.kind];
   return count === 1 ? one : `${formatNumber(count)} ${many}`;
+}
+
+/** What the selected walls, columns or stairs are made of. */
+function MaterialField({ editor, state, items }: { editor: PlanEditor; state: EditorState; items: readonly ModelElement[] }) {
+  const { model, resolution } = state;
+  const kinds = new Set<FinishKind>();
+  const own: (string | null)[] = [];
+  for (const { kind, element } of items) {
+    if (kind === "wall") kinds.add(wallKind(element, resolution));
+    else if (kind === "column" || kind === "stair") kinds.add(kind);
+    else return null;
+    own.push(element.material);
+  }
+  const [kind] = kinds;
+  const usual = kinds.size === 1 && kind ? findMaterial(model, model.finishes[kind]) : null;
+  const ids = new Set(items.map(({ element }) => element.id));
+  return (
+    <div className="mt-2 border-t border-line pt-2">
+      <MaterialSelect
+        editor={editor}
+        model={model}
+        label="Material"
+        value={shared(own, (id) => id)}
+        none={usual ? `As set (${usual.name})` : kinds.size > 1 ? "As set for its kind" : "None"}
+        assign={(base, id) => assignMaterial(base, ids, id)}
+      />
+    </div>
+  );
 }
 
 /** Where a result comes from, and a way to say that it is right. */
