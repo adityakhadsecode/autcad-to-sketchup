@@ -476,12 +476,13 @@ def test_the_file_says_what_everything_is(tmp_path):
     assert [item["id"] for item in inner["openings"]] == ["d"]
     assert nodes["External wall 1"]["extras"] == {"kind": "external_wall", "id": "o0"}
     assert nodes["Floor 1"]["extras"] == {"kind": "slab"}
-    assert {item["name"] for item in document["materials"]} == {
-        "External wall",
-        "Internal wall",
-        "Column",
-        "Floor",
+    colors = {
+        item["name"]: item["pbrMetallicRoughness"]["baseColorFactor"]
+        for item in document["materials"]
     }
+    assert set(colors) == {"External wall", "Internal wall", "Column", "Floor"}
+    # The floor is (150, 146, 140) on a screen. The file holds the light that this stands for.
+    assert colors["Floor"] == pytest.approx([0.305, 0.288, 0.262, 1.0], abs=0.003)
 
 
 @pytest.mark.parametrize("angle", [0.0, 0.6])

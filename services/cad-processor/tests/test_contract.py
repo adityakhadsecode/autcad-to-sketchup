@@ -1,17 +1,21 @@
 """Real output must satisfy the JSON Schemas generated from the TypeScript definitions."""
 
 import json
+import os
 
 import pytest
 from jsonschema import Draft202012Validator
 
 from app.detection.detect import detect
 from app.errors import ErrorCode
+from app.exporters.glb import write_glb
+from app.geometry.building import build
 from app.geometry.plan import resolve
 from app.job import COMMANDS
 from app.pipeline import parse_drawing, summarize
 from app.schemas.model import DetectionOptions, Heights
 from tests.conftest import REPO, SAMPLES
+from tests.test_building import column, with_heights
 from tests.test_plan import house, model, opening, wall
 
 SHARED = REPO / "packages" / "shared"
@@ -82,6 +86,24 @@ def test_build_summary_matches_the_shared_schema(tmp_path):
     assert any("openings" in item for item in extras)
     checked = validator("solid-extras.schema.json")
     assert [error.message for item in extras for error in checked.iter_errors(item)] == []
+
+
+def test_the_web_app_is_tested_with_a_current_file(tmp_path):
+    """To write the file of the viewer tests again: UPDATE_FIXTURES=1 pytest -k current_file"""
+    # At survey coordinates, so that the file is moved by whole kilometres.
+    x, y = 447_123_456.0, 5_412_987_654.0
+    openings = [
+        opening("door", "inner", 1000, 900),
+        opening("window", "o0", 1500, 1200, "window"),
+    ]
+    building = build(
+        with_heights(model(house((x, y)), openings, [column("post", x + 1500, y + 2000)]), slab=200)
+    )
+    fixture = REPO / "apps" / "web" / "test" / "files" / "house.glb"
+    write_glb(building, tmp_path / "house.glb")
+    if os.environ.get("UPDATE_FIXTURES"):
+        fixture.write_bytes((tmp_path / "house.glb").read_bytes())
+    assert fixture.read_bytes() == (tmp_path / "house.glb").read_bytes()
 
 
 def test_resolution_lists_missing_heights():

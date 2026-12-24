@@ -10,7 +10,7 @@ from trimesh.visual.material import PBRMaterial
 from app.geometry.building import KIND_NAMES, Building, Element
 from app.schemas.solid import CutOpening, SolidExtras, SolidKind
 
-#: Only to tell the kinds apart. Choosing materials is up to the user.
+#: As on the screen (sRGB). Only to tell the kinds apart: choosing materials is up to the user.
 COLORS: dict[SolidKind, tuple[int, int, int]] = {
     "external_wall": (214, 209, 200),
     "internal_wall": (236, 233, 227),
@@ -27,6 +27,15 @@ def offset(building: Building) -> tuple[float, float]:
     """What was taken off the coordinates of the drawing, in metres."""
     x, y = (round(value * building.metres / OFFSET_M) * OFFSET_M for value in building.origin)
     return x, y
+
+
+def _linear(color: tuple[int, int, int]) -> list[int]:
+    """The amount of light that a screen colour stands for, which is what glTF stores."""
+    values = [value / 255.0 for value in color]
+    return [
+        round(255 * (value / 12.92 if value <= 0.04045 else ((value + 0.055) / 1.055) ** 2.4))
+        for value in values
+    ]
 
 
 def _y_up(points: np.ndarray) -> np.ndarray:
@@ -66,7 +75,7 @@ def write_glb(building: Building, target: Path) -> None:
         if element.kind not in materials:
             materials[element.kind] = PBRMaterial(
                 name=single,
-                baseColorFactor=[*COLORS[element.kind], 255],
+                baseColorFactor=[*_linear(COLORS[element.kind]), 255],
                 metallicFactor=0.0,
                 roughnessFactor=0.9,
             )
