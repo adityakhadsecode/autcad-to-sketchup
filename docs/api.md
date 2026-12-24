@@ -10,18 +10,21 @@ Base path `/api`, same origin as the web app. All bodies are JSON except the upl
 | Method and path | Purpose | Success |
 |---|---|---|
 | `GET /health` | Liveness | 200 |
-| `GET /config` | Upload limit and accepted extensions | 200 |
+| `GET /config` | Upload limit, accepted extensions, and the host of the AI service or null | 200 |
 | `POST /session` | Starts a guest session, or keeps the current one | 204 and cookie |
 | `GET /projects` | The user's projects, last changed first | 200 |
 | `POST /projects` `{name}` | Creates a project (at most 100 per user) | 201 |
-| `GET /projects/:id` | Project with drawing, current job and its log | 200 |
+| `GET /projects/:id` | Project with drawing, current job and its log, and the revision of the plan | 200 |
 | `PATCH /projects/:id` `{name}` | Renames | 200 |
 | `DELETE /projects/:id` | Deletes the project and all its files | 204 |
 | `PUT /projects/:id/drawing` | Uploads a DXF and starts parsing it | 202 |
 | `POST /projects/:id/drawing/parse` | Parses the current drawing again | 202 |
-| `PUT /projects/:id/drawing/unit` `{unit}` | Stores the unit confirmed by the user | 200 |
+| `PUT /projects/:id/drawing/unit` `{unit}` | Stores the unit confirmed by the user, and detects again if it changed | 200 |
 | `GET /projects/:id/drawing/source` | The uploaded file | 200 |
 | `GET /projects/:id/drawing/ir` | The parsed drawing. `?download` sets a file name | 200, 304 |
+| `POST /projects/:id/detection` `{user_roles}` | Stores what layers and blocks hold, and detects again. Replaces the plan | 202 |
+| `GET /projects/:id/model` | The plan: building model, resolution, detection report, open questions | 200 |
+| `PUT /projects/:id/model` `{revision, model}` | Saves an edited building model. Answers with the new revision and resolution | 200 |
 
 **Session.** Every endpoint under `/projects` needs the `planform_session` cookie (HttpOnly,
 SameSite=Lax). Without it the answer is 401 `unauthenticated`; the client then calls `POST /session`
@@ -35,7 +38,15 @@ percent-encoded file name. The Worker checks the extension, the declared and the
 leading bytes, and stores the file under a generated key.
 
 **Job.** `queued → processing → succeeded | failed`. Poll `GET /projects/:id` while it is one of the
-first two. `job.events` is the user-readable log, `job.error` the reason for a failure.
+first two. `job.events` is the user-readable log, `job.error` the reason for a failure. `job.type` is
+`parse` or `detect`. When the unit is certain, a detection job takes the place of the parse job in the
+same transaction, so there is no moment in between that looks finished. If the unit is not certain, the
+detection starts when the user confirms it.
+
+**Saving a plan.** `revision` names the version that the change is based on. If the stored one is newer,
+the answer is 409 `conflict` and nothing is saved. The model is checked against its schema by the Worker
+and resolved again by the processor before it is stored, so a stored plan always has a matching
+resolution. A plan cannot be saved while a job is running, or in a unit other than that of the drawing.
 
 ### Errors
 
@@ -54,14 +65,20 @@ in `app/security.py`.
 | Method and path | Purpose |
 |---|---|
 | `GET /healthz` | Liveness, unsigned |
-| `POST /v1/parse` | DXF bytes in, `DrawingIR` JSON out. A digest is in the `X-Drawing-Summary` header (base64url JSON) |
+| `POST /v1/parse` | DXF bytes in, `DrawingIR` JSON out. Its hash is in `X-Content-SHA256`, a digest in `X-Drawing-Summary` (base64url JSON) |
+| `POST /v1/detect` | `DetectionOptions` JSON directly followed by a `DrawingIR` in, `DetectionResult` out |
+| `POST /v1/resolve` | `BuildingModel` in, its `Resolution` out |
 
 Signed headers: `X-Timestamp` (Unix seconds, at most 300 s off), `X-Content-SHA256` (hex digest of the
-body) and `X-Signature`, the hex HMAC-SHA256 of
+document in the body) and `X-Signature`, the hex HMAC-SHA256 of
 
 ```
-v1\n{timestamp}\n{METHOD}\n{path}\n{content sha256}
+v2\n{timestamp}\n{METHOD}\n{path}\n{content sha256}\n{options sha256}
 ```
+
+`/v1/detect` also takes `X-Options-Length` and `X-Options-SHA256`, always together. The options come
+first in the body and have their own hash. That way the Worker can stream a large IR from storage under
+the hash that it already knows, without reading it into memory. Without options, the last line is empty.
 
 Errors add `retryable`. It is `false` when the same file would fail again; the queue then fails the job
 at once. Otherwise it retries after 5, 20 and 60 seconds.
@@ -73,9 +90,37 @@ at once. Otherwise it retries after 5, 20 and 60 seconds.
 | `CAD_PROCESSOR_SECRET` | none, required | Shared with the Worker, at least 24 characters |
 | `CAD_PROCESSOR_MAX_UPLOAD_BYTES` | 50 MB | |
 | `CAD_PROCESSOR_MAX_ENTITIES` | 250,000 | After blocks are expanded |
+| `CAD_PROCESSOR_MAX_IR_BYTES` | 200 MB | Input of a detection |
+| `CAD_PROCESSOR_MAX_MODEL_BYTES` | 10 MB | Input of `/v1/resolve` |
 | `CAD_PROCESSOR_PARSE_TIMEOUT_SECONDS` | 120 | |
-| `CAD_PROCESSOR_MEMORY_LIMIT_MB` | 2048 | Per parse |
-| `CAD_PROCESSOR_MAX_CONCURRENT_JOBS` | 2 | More answer `processor_busy`, which is retried |
+| `CAD_PROCESSOR_DETECT_TIMEOUT_SECONDS` | 60 | |
+| `CAD_PROCESSOR_RESOLVE_TIMEOUT_SECONDS` | 20 | |
+| `CAD_PROCESSOR_MEMORY_LIMIT_MB` | 2048 | Per process |
+| `CAD_PROCESSOR_MAX_CONCURRENT_JOBS` | 2 | Parses and detections. More answer `processor_busy`, which is retried |
+| `CAD_PROCESSOR_MAX_CONCURRENT_CHECKS` | 4 | Slots of `/v1/resolve`, because someone waits for those |
 
 The upload limit exists in three places: `MAX_UPLOAD_BYTES` (Worker, enforced), the processor's own
 limit, and `proxyClientMaxBodySize` in `apps/web/next.config.ts`, which must stay above the other two.
+
+## AI service
+
+Optional. Any service with the chat completions API works; the default is DeepSeek. It is asked only about
+layers and blocks whose names the rules do not know. Accepted answers are kept with the drawing, so
+detecting again does not ask about them again.
+
+| Setting of the Worker | Default | Meaning |
+|---|---|---|
+| `AI_API_KEY` | none | Secret. Without it, no AI is used and unclear names are left to the user |
+| `AI_BASE_URL` | `https://api.deepseek.com` | |
+| `AI_MODEL` | `deepseek-flash` | |
+
+Set the key with `npx wrangler secret put AI_API_KEY` in `apps/worker`, or in `.dev.vars` for local use.
+
+Sent: the names, how often each is used, the number of lines, arcs and texts in it, and the size of blocks
+in metres. Not sent: coordinates, texts, the file, its name, or anything about the user. The upload page
+names the host when a key is set.
+
+The answer is a role from a fixed list and a confidence for each name. Answers that do not fit the schema,
+that name something that was not asked, or that are below 0.6 are ignored. If the walls found with the
+answers are less than half as long as those found without, all answers are dropped. A detection never
+fails because of the AI; `ai.status` in the plan says what happened.

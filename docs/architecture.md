@@ -11,7 +11,7 @@ export must be traceable to a DXF entity or to a value a person typed.
 ```
  Browser ── same origin ──► apps/web (Next.js)  ── /api/* rewrite ──► apps/worker (Cloudflare Worker)
                                                                         │  D1: users, projects, drawings, jobs
-                                                                        │  R2: source files, IR, (later) models
+                                                                        │  R2: source files, IR, plans
                                                                         ▼
                                                               Cloudflare Queue "cad-jobs"
                                                                         │  (dead letters → "cad-jobs-dlq")
@@ -21,13 +21,15 @@ export must be traceable to a DXF entity or to a value a person typed.
                                                                         ▼
                                                      services/cad-processor (Python container)
                                                        stateless: bytes in → validated JSON out
+
+ The queue consumer also asks the AI service about unclear layer and block names, if a key is set.
 ```
 
 | Component | Responsibility | Must not |
 |---|---|---|
 | `apps/web` | Upload, 2D/3D inspection, correction UI | Hold secrets, parse CAD, compute model geometry |
-| `apps/worker` | Sessions, ownership checks, storage, job state, retries, (later) AI calls | Do CPU-heavy CAD work |
-| `services/cad-processor` | Parse DXF, diagnose geometry, (later) detect walls, build meshes, export | Know about users, storage keys or AI |
+| `apps/worker` | Sessions, ownership checks, storage, job state, retries, AI calls | Do CPU-heavy CAD work |
+| `services/cad-processor` | Parse DXF, diagnose geometry, detect walls and rooms, (later) build meshes, export | Know about users, storage keys or AI |
 | `packages/shared` | Zod schemas for the IR and every API payload; request-signing contract | Contain runtime I/O |
 
 ## Pipeline and where each stage lives
@@ -36,8 +38,8 @@ export must be traceable to a DXF entity or to a value a person typed.
 |---|---|---|---|
 | 1 Upload + validation | Worker | R2 object, D1 job | 1 |
 | 2 CAD parsing | Processor | `DrawingIR` JSON | 1 |
-| 3 Interpretation | Processor heuristics first, then Worker → AI for what is left | `ArchitecturalModel` JSON | 2 |
-| 4 Human correction | Web, saved through Worker | edited `ArchitecturalModel` | 2 |
+| 3 Interpretation | Processor rules first, then Worker → AI for names that are left | `BuildingModel` JSON | 2 |
+| 4 Human correction | Web, saved through Worker, checked by the processor | edited `BuildingModel` | 2 |
 | 5 Geometry engine | Processor | meshes | 3 |
 | 6 3D editor | Web | parameter edits → stage 5 again | 4 |
 | 7 Export | Processor | GLB, DAE, OBJ in R2 | 5 |
@@ -108,6 +110,35 @@ request in memory and cuts it off at 10 MB unless `proxyClientMaxBodySize` is ra
 Plans are flat linework with text. Canvas 2D gives exact line widths and text, and double-precision
 pan and zoom. Three.js arrives in Phase 4, where there is something 3D to show.
 
+### D11. The AI names layers and blocks, and nothing else
+The rules know layer names in several languages, but not an office's own codes. That is the one question
+a language model answers better than geometry can, so it is the only one it gets: names and counts go out,
+roles from a fixed list come back. It never sees or returns a coordinate, an ID or a dimension. What the
+user says about a name wins over the name itself, and the name wins over the AI. Detection works without
+a key, and a failing or nonsensical AI answer cannot fail a job. See [API](api.md#ai-service).
+
+### D12. What is not in the drawing is null
+A wall drawn as a single line has no thickness, and a floor plan shows no heights. The model holds null for
+these until a person fills them in, and the interface says so. Search ranges such as "a wall is 40 to
+650 mm thick" limit what is considered, but never become a value.
+
+### D13. The model holds decisions, the resolution what follows from them
+The `BuildingModel` stores centre lines, thicknesses, and openings by their distance along a wall. Joined
+wall corners, the shape and area of rooms, and which walls are external are computed from it as a
+`Resolution`. Only the processor computes it, again after every save, so the plan on screen and the
+later 3D model come from the same code. While a wall is dragged, the browser draws a simple band and
+takes the exact corners from the next answer.
+
+### D14. Edits are saved as whole models with a revision
+Every save sends the complete model and the revision it is based on, so two windows cannot overwrite each
+other. Each revision is a new object in R2; the row in D1 moves to it only after it has been written. A
+plan is at most a few megabytes, and one format for saving, checking and generating is simpler and safer
+than a list of operations. Undo lives in the browser and ends with the page.
+
+### D15. Detecting again replaces the plan
+Merging a new detection with manual edits would need guesses about which wall is "the same". Instead,
+the interface asks before it replaces a plan that was edited.
+
 ## Trust boundaries
 
 1. **Browser → Worker.** Session cookie, Origin check on writes, Zod-validated bodies, ownership check
@@ -116,8 +147,11 @@ pan and zoom. Three.js arrives in Phase 4, where there is something 3D to show.
    file is kept. The object key is generated; the user's file name is only ever metadata.
 3. **Worker → processor.** Signed (D3). Error bodies are `{code, message}`, never a traceback.
 4. **CAD file → parser.** Isolated (D4).
-5. **AI → pipeline (Phase 2).** The AI provider key is a Worker secret. Output is schema-validated and may only refer
-   to entity IDs that exist in the IR.
+5. **AI → pipeline.** The key is a Worker secret. Layer names come from an uploaded file, so they could
+   try to instruct the model. The worst they can achieve is a wrong role for a layer: the answer is
+   checked against the schema and the list of names that were asked, and nothing else in it is used (D11).
+6. **Edited plan → storage.** Checked against the schema in the Worker, and for consistency in the
+   processor. The resolution that a browser sends along would be ignored; it is always computed.
 
 ## Job lifecycle
 

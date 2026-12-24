@@ -55,8 +55,8 @@ Computed per drawing and stored in `tolerances`, in drawing units.
 
 ## Checks
 
-Checks report and flag. They do not repair, because closing a gap is a decision about the building that
-belongs to Phase 2, where it can be shown and undone.
+Checks report and flag. They do not repair, because closing a gap is a decision about the building. It is
+made during [detection](#detection), where it can be seen and undone.
 
 | Code | Reported when |
 |---|---|
@@ -75,8 +75,56 @@ At most 200 locations are stored per check; `count` is the full number.
 ## Layer hints
 
 `category_hint` comes from the words in a layer name (AIA codes and common words in several languages)
-and nothing else. Ambiguous names get no hint. It is shown as "Probably wall" and must not be treated as
-a detection result.
+and nothing else. Ambiguous names get no hint. It is shown as "Probably wall" and is only a starting
+point for detection.
+
+## Detection
+
+`services/cad-processor/app/detection` turns the IR into a `BuildingModel`
+([schema](../packages/shared/src/schemas/model.ts)). It works in millimetres relative to the middle of the
+drawing, and converts back at the end. The same drawing always gives the same result.
+
+1. **Roles.** Every layer and block gets a role such as wall or door: from the user, else from its name,
+   else from the AI. Blocks count by their own name first, unless the user said what their layer holds.
+2. **Walls as strips** (`strips.py`). Collinear pieces are joined into faces. Two faces at wall distance
+   are a candidate; a common distance, length, hatching and nothing in between speak for it. Without a
+   layer named after walls, all unexplained lines take part, and the result is marked as uncertain. Closed
+   outlines, hatches, wide polylines, cavity walls and plaster lines are handled, and a layer of single
+   lines gives walls without a thickness.
+3. **Openings** (`marks.py`, `walls.py`). Strips in line are one wall when the gap is explained by a
+   crossing wall, column, door swing, block, or window lines. A gap that nothing explains becomes an open
+   passage with low confidence.
+4. **Joints.** Wall ends move along their own line to the centre line of the wall they touch, so walls
+   share exact points. A wall that stops short of the next one by more than the tolerance is left as it
+   is and reported.
+5. **Columns, stairs, room names** (`elements.py`), from their layers and shapes.
+
+Every element keeps the IDs of the entities it was read from, a confidence and its reasons in words.
+Below 0.7 it is shown as "to check".
+
+### Conventions of the model
+
+| Thing | Convention |
+|---|---|
+| Lengths and coordinates | Drawing units, in the coordinates of the drawing |
+| Wall | Centre line from `start` (A on screen) to `end` (B) |
+| Opening | `position` is the distance from the start of its wall to the middle of the opening |
+| Door swing | Hinge at the start or end of the opening; opens to the left or right, seen from start to end |
+| Room | A name and a point. Its shape is whatever the walls enclose around that point |
+| Null | Not in the drawing, and not yet given by a person |
+
+### Resolution
+
+`app/geometry/plan.py` computes from a model, with Shapely: the footprint of every wall with mitred
+corners and clean T-joints, so that footprints touch but never overlap; the rooms between them with their
+clear area; whether a wall is external, from which side faces the outside; and what is inconsistent, such
+as an opening beyond the end of its wall. Phase 3 extrudes these footprints.
+
+### Measured quality
+
+`uv run python -m evaluation` in `services/cad-processor` generates random plans whose true walls are known,
+draws them in 18 styles, and compares. Results are in [progress.md](progress.md). The generator knows
+fewer tricks than people do, so real drawings will score lower.
 
 ## In the browser
 

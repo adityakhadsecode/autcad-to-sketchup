@@ -23,9 +23,9 @@ clear message, and the IR can be downloaded.
 2. Deterministic wall detection: pair parallel lines, thickness taken from the pair spacing, centreline
    graph, junctions. Closed wall outlines and hatched walls as separate strategies.
 3. Openings from inserts and door-swing arcs. Rooms from bounded faces plus the text inside them.
-4. `ArchitecturalModel` schema. Every element carries its source entity IDs, method and confidence.
-5. AI pass for what heuristics leave unlabelled. The model sees layer names, block names, text and
-   entity summaries, and returns labels for existing IDs, not coordinates.
+4. `BuildingModel` schema. Every element carries its source entity IDs, method and confidence.
+5. AI pass for names that the rules do not know. The model sees layer and block names with entity counts,
+   and returns roles, not coordinates.
 6. Correction UI and a versioned save of the edited model.
 
 **Done when** walls on the sample plans are detected with measured precision and recall, and a user can
@@ -33,8 +33,8 @@ fix every remaining mistake by hand.
 
 ## Phase 3: 3D generation
 
-Wall footprints unioned in 2D (Shapely) before extrusion, so junctions are clean; openings cut as solid
-segments, not mesh booleans, where possible; slabs from the outer boundary; mesh validation
+Extrude the wall footprints of the `Resolution`, whose junctions are already clean; openings cut as solid
+segments, not mesh booleans, where possible; ask for the heights that are still missing; slabs from the outer boundary; mesh validation
 (watertight, consistent winding, volume equals footprint × height).
 
 ## Phase 4: 3D viewer
@@ -55,11 +55,11 @@ DWG, stairs, roofs, furniture, materials, AI-assisted editing.
 
 | Risk | Impact | Response |
 |---|---|---|
-| Real drawings are messy: walls as loose lines, everything on layer 0 | Detection quality in Phase 2 | Collect 10–20 real student plans early and measure against them. This matters more than any algorithm choice |
+| Real drawings are messy: walls as loose lines, everything on layer 0 | Detection quality is only known for generated plans | Collect 10–20 real student plans and measure against them. This matters more than any algorithm choice. Until then, everything uncertain is shown for checking and can be corrected |
 | Units missing or wrong in the file | Model at the wrong scale | D7: flag it and ask |
 | AutoCAD Architecture objects (`AEC_*`) are proprietary and carry no readable geometry | Walls silently missing | Detected and reported with instructions to use `EXPORTTOAUTOCAD` |
 | **ODA File Converter licensing.** ODA's free tools appear restricted to non-commercial use, with SaaS use on a paid membership tier | Blocks Phase 6 DWG as specified | Confirm with ODA before building on it. Users can save as DXF meanwhile |
 | **SketchUp edition support.** Desktop SketchUp imports DAE and GLB. Not confirmed for SketchUp Free or Go in the browser, which students may use | Blocks some target users | Test on each edition before Phase 5; GLB may be the better default |
-| Client drawings sent to a third-party AI provider | Confidentiality | Send minimal data (names, text, summaries), document it, and make the provider configurable |
+| Client drawings sent to a third-party AI provider | Confidentiality | Only names and counts are sent, the upload page says so, and the provider can be changed or left out |
 | Worker memory limit (128 MB) | Large files crash the API | Files and IR are streamed, never buffered |
 | Very large IR in the browser | Slow preview | Entity limit, batched paths, spatial index for picking |
