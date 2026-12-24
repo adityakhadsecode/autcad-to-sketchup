@@ -112,6 +112,30 @@ async function runBoth() {
 }
 
 describe("detection", () => {
+  it("is never missed by someone who asks for the project at the moment the parse ends", async () => {
+    const parse = lastJobId();
+    let ended = false;
+    const DB = new Proxy(env.DB, {
+      get(target, key) {
+        const value: unknown = Reflect.get(target, key, target);
+        if (typeof value !== "function") return value;
+        if (key !== "batch") return value.bind(target);
+        return async (statements: D1PreparedStatement[]) => {
+          if (!ended) {
+            ended = true;
+            await deliver(parse);
+          }
+          return target.batch(statements);
+        };
+      },
+    });
+    const response = await client.request("GET", path(), { env: { ...env, DB } });
+    const { job } = projectSchema.parse(await response.json());
+    expect(ended).toBe(true);
+    // A parse that has ended, and nothing after it, would mean that there is nothing to wait for.
+    expect(job).toMatchObject({ type: "detect", status: "queued" });
+  });
+
   it("follows the parse and stores the model", async () => {
     await runBoth();
     const loaded = await reload();

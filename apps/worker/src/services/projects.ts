@@ -132,19 +132,28 @@ export async function listProjects(env: Env, userId: string): Promise<ProjectLis
 }
 
 export async function getProject(env: Env, userId: string, projectId: string): Promise<Project> {
-  const row = await findProject(env, userId, projectId);
-  const events = "SELECT at, level, message FROM job_events WHERE job_id =";
-  const lastBuild = `FROM jobs WHERE drawing_id = ? AND type = 'build'
+  const project = "FROM projects WHERE id = ?1 AND user_id = ?2";
+  const drawingId = `(SELECT current_drawing_id ${project})`;
+  const jobId = `(SELECT current_job_id ${project})`;
+  const lastBuild = `FROM jobs WHERE drawing_id = ${drawingId} AND type = 'build'
     ORDER BY created_at DESC, rowid DESC LIMIT 1`;
-  const [drawing, job, log, model, build, buildLog, solid] = await env.DB.batch<unknown>([
-    env.DB.prepare("SELECT * FROM drawings WHERE id = ?").bind(row.current_drawing_id),
-    env.DB.prepare("SELECT * FROM jobs WHERE id = ?").bind(row.current_job_id),
-    env.DB.prepare(`${events} ? ORDER BY id`).bind(row.current_job_id),
-    env.DB.prepare("SELECT * FROM models WHERE drawing_id = ?").bind(row.current_drawing_id),
-    env.DB.prepare(`SELECT * ${lastBuild}`).bind(row.current_drawing_id),
-    env.DB.prepare(`${events} (SELECT id ${lastBuild}) ORDER BY id`).bind(row.current_drawing_id),
-    env.DB.prepare("SELECT * FROM solids WHERE drawing_id = ?").bind(row.current_drawing_id),
-  ]);
+  const events = "SELECT at, level, message FROM job_events WHERE job_id =";
+  // One step, including which job is the current one. If the parse ended in between, it would look as if
+  // nothing followed, and the page would stop asking.
+  const [found, drawing, job, log, model, build, buildLog, solid] = await env.DB.batch<unknown>(
+    [
+      `SELECT * ${project}`,
+      `SELECT * FROM drawings WHERE id = ${drawingId}`,
+      `SELECT * FROM jobs WHERE id = ${jobId}`,
+      `${events} ${jobId} ORDER BY id`,
+      `SELECT * FROM models WHERE drawing_id = ${drawingId}`,
+      `SELECT * ${lastBuild}`,
+      `${events} (SELECT id ${lastBuild}) ORDER BY id`,
+      `SELECT * FROM solids WHERE drawing_id = ${drawingId}`,
+    ].map((query) => env.DB.prepare(query).bind(projectId, userId)),
+  );
+  const row = found?.results[0] as ProjectRow | undefined;
+  if (!row) throw notFound("This project");
   const drawingRow = drawing?.results[0] as DrawingRow | undefined;
   const jobRow = job?.results[0] as JobRow | undefined;
   const modelRow = model?.results[0] as ModelRow | undefined;
