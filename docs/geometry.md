@@ -99,6 +99,7 @@ drawing, and converts back at the end. The same drawing always gives the same re
    is and reported.
 5. **Columns and room names** (`elements.py`), from their layers and shapes.
 6. **Stairs** (`stairs.py`), see [below](#stairs).
+7. **Furniture and sanitary fixtures** (`furniture.py`), see [below](#furniture).
 
 Every element keeps the IDs of the entities it was read from, a confidence and its reasons in words.
 Below 0.7 it is shown as "to check".
@@ -120,6 +121,25 @@ America it points to where one walks, with UP or DN next to it. So:
 | Only an arrow | Up along the arrow, marked as uncertain |
 | Neither, or signs that contradict each other | Not known. The user is asked |
 
+### Furniture
+
+Only what is on a layer, or in a block, for furniture or fixtures is looked at.
+
+1. **What belongs together.** A block is one piece. In blocks within blocks, the innermost one whose name says what it is
+   counts, or else the outermost. Loose lines are joined where they enclose an area, and shapes within shapes are details.
+   Lines that only enclose something together with a wall, such as the front of a counter, are built-in furniture, up to
+   1 m deep.
+2. **Kind.** From words in six languages in the name of the block, or else of the layer. "Bedside table" is a table, and
+   "TABLE_6CHAIRS" a table with chairs around it. Without such a word it is "other". Carpets, lamps and plants are left out.
+   Layers named "Table", "Lit" or "Bath" can also mean a schedule, lights or a bathroom, so the user is asked.
+3. **Outline.** The outer edge of its lines, without doors that are drawn open. Where the lines enclose nothing, it is the
+   space that they take up, marked as uncertain.
+4. **Front.** For beds, sofas, chairs and toilets. The back has a line along it, for pillows, a backrest or a tank, that
+   the other end does not have. If both ends or neither have one, the front is not known.
+
+Lines that touch or cross are counted first, crossing ones six times. Above 200,000 in one drawing, the blocks or layers
+with the most are left out, and the report names them.
+
 ### Conventions of the model
 
 | Thing | Convention |
@@ -130,6 +150,7 @@ America it points to where one walks, with UP or DN next to it. So:
 | Door swing | Hinge at the start or end of the opening; opens to the left or right, seen from start to end |
 | Stair | Flights and the landings between them, in the order in which they are walked. A flight goes from the middle of its first line to the middle of its last one |
 | Steps of a flight | As many as it has lines: each line is a step up, and the last one leads onto the landing or the next floor |
+| Front of a piece of furniture | Direction in degrees from its back to its front, counter-clockwise from the X axis. 270 faces down in the plan |
 | Room | A name and a point. Its shape is whatever the walls enclose around that point |
 | Null | Not in the drawing, and not yet given by a person |
 
@@ -148,7 +169,8 @@ draws them in 18 styles, and compares. Results are in [progress.md](progress.md)
 fewer tricks than people do, so real drawings will score lower.
 
 `uv run python -m evaluation.stairs` does the same for stairs: five forms, seven ways to show the direction, five
-kinds of arrow, any angle and five units.
+kinds of arrow, any angle and five units. `uv run python -m evaluation.furniture` does it for furniture: 12 kinds, drawn as
+blocks, with names that say nothing, nested, as polylines or as loose lines.
 
 ## 3D models
 
@@ -166,7 +188,7 @@ kinds of arrow, any angle and five units.
 | Floor | A slab below the walls, out to their outer faces, for every part of the building that encloses a room. Only if a thickness is given |
 | Stair | One solid for each flight and each landing. Solid down to the floor, or with a sloping underside if a thickness is given |
 | Roof | One for each separate part of the building: flat, one slope, gable or hip. Only if a person chooses one |
-| Furniture | Not built |
+| Furniture | One simple form for each piece, within its outline and height. Only if its height is given |
 
 Heights are measured from the top of the floor. None has a default: the storey height, door height, window
 sill and window top are asked for as soon as an element needs them.
@@ -200,6 +222,24 @@ rest follows from the outer walls (`roof.py`, `slopes.py`):
    roof its parapet. A wall or column beyond the outer face ends below the overhang.
 
 A roof without a pitch, a direction (one slope) or a thickness (flat) is left out, and the result says so.
+
+**Furniture** (`furniture.py`). The outline is that of the plan and the height is asked for. What lies between them is in
+neither, so the forms are symbols with fixed shares of the height:
+
+| Kind | Form |
+|---|---|
+| Bed | Block up to 0.8 of the height, pillows above it at the back |
+| Sofa | Seat up to 0.5, arms up to 0.72, and a back |
+| Chair | Four legs, a seat from 0.44 to 0.5, and a back |
+| Toilet | Bowl up to 0.54, and a tank |
+| Table | A top on four legs, or on one if it is round |
+| Basin, bathtub | Hollow at the top, down to 0.82 or 0.25 of the height |
+| Cabinet, counter, appliance, shower, other | A block |
+
+A bed, sofa, chair or toilet whose front is not known is a block as well. Nothing is built where a wall, column or stair
+is, and a piece that reaches more than 50 mm into one is pointed out. Where two pieces share a place it belongs to the
+smaller one, so a sink sits in its counter and a chair under its table without overlapping. A piece that is higher than
+the walls is left out.
 
 ### How a solid is made
 

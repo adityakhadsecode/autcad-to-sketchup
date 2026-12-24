@@ -214,6 +214,18 @@ no ID, and the page finds it by its name.
 The slopes come from a straight skeleton of our own (`slopes.py`), because gables and corners that are not exact have to
 be part of it. No library was measured against it. It is tested against two other definitions of the same surface.
 
+### D25. Furniture: the plan gives place, outline and kind, a person gives the height
+What a piece is comes only from the name of its block or layer. A rectangle of 1.8 × 2 m can be a bed or a table, so
+without a name it is "other furniture", and size is never used to guess. Which way it faces comes from its lines, such as
+the pillows of a bed. Where they leave a doubt it is not known: a chair the wrong way round is worse than a plain block.
+
+Heights are asked for by kind and have no default (D12). A piece without one is left out of the 3D model, and the result
+says so. It does not stop the walls from being built. The same holds for drawings with more lines of furniture than can be
+sorted out: that furniture is left out and named, so a plan never fails because of it.
+
+The 3D forms are symbols. They divide the outline and the height in fixed shares and never go beyond either. They are not
+models of real products, and people who need those can replace each component in SketchUp.
+
 ## Trust boundaries
 
 1. **Browser → Worker.** Session cookie, Origin check on writes, Zod-validated bodies, ownership check

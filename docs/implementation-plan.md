@@ -66,7 +66,7 @@ One feature at a time, each finished with tests and documentation before the nex
 1. **Stairs** (done): flights, landings, direction, steps. Found in the drawing, corrected in the plan, built in 3D.
 2. **Materials** (done): assign them to elements, show them in 3D, and write them into the exported files.
 3. **Roofs** (done): flat, one slope, gable and hip over any outline. Chosen in the plan, built in 3D and exported.
-4. **Furniture**, from the blocks that are already recognised.
+4. **Furniture** (done): outline, kind and front found in the drawing, corrected in the plan, built in 3D as simple forms.
 5. **More elements and better recognition**, such as curved walls. Worth most with real drawings to measure on.
 6. **AI-assisted editing**: the AI proposes changes to the plan, which are checked like those of a person.
 7. **DWG**: waits for a decision about the licence, see the risks below.

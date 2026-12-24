@@ -37,6 +37,10 @@ walls follow.
 export again. Expected: 10.0 × 8.5 × 5.67 m in total, one roof of 20.75 m³ that is a solid component without diagonal
 lines on its slopes, and two outer walls that go up to it in a point, each still one component.
 
+**Furniture.** Go back to `samples/apartment.dxf`. Under Heights, enter Beds 550, Sofas 800, Toilets 780 and Other furniture
+740, and export again. Expected: five more components. A bed is 1800 × 2000 × 550 mm and 1.66 m³, the sofa
+2200 × 900 × 800 mm. The pillows of both beds are at the top, as seen in the plan. Each piece moves by itself.
+
 **Please note** the edition and version of SketchUp, the system, and a screenshot of anything unexpected.
 
 A second test with a real plan is worth more than the sample: walls that do not meet exactly are where faces would

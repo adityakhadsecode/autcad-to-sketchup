@@ -75,7 +75,9 @@ def detect(
     plan = build_plan(model)
     model.rooms = builder.rooms(model, [space.polygon for space in plan.spaces])
     solid = builder.to_linework(plan.solid, model_origin(model))
-    furniture, too_many = _largest(find_furniture(linework, settings, solid), m.MAX_FURNITURE)
+    found, crowded = find_furniture(linework, settings, solid)
+    furniture, too_many = _largest(found, m.MAX_FURNITURE)
+    too_many += _too_crowded(crowded)
     model.furniture = builder.furniture(furniture)
     issues = _unplaced_doors(linework, marks, walls) + _curved_walls(linework, settings) + too_many
     report = m.DetectionReport(
@@ -115,6 +117,16 @@ def _largest(
         f"The drawing has {len(found)} pieces of furniture. Only the {limit} largest are kept."
     )
     return kept, [m.ModelIssue(code="furniture_left_out", severity="warning", message=message)]
+
+
+def _too_crowded(names: list[str]) -> list[m.ModelIssue]:
+    if not names:
+        return []
+    shown = ", ".join(f"“{name}”" for name in names[:3])
+    if len(names) > 3:
+        shown += f" and {len(names) - 3} more"
+    message = f"Some furniture in {shown} was left out, because too many lines cross each other."
+    return [m.ModelIssue(code="furniture_left_out", severity="warning", message=message)]
 
 
 def _ai_items(drawing: ir.DrawingIR, roles: RoleTable) -> set[str]:

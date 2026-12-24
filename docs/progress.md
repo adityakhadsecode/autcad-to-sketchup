@@ -7,7 +7,7 @@
 | 3 3D generation | **Done on generated plans**, 24 December 2026. Not yet opened in SketchUp |
 | 4 3D viewer | **Done**, 24 December 2026. Materials moved to Phase 6 |
 | 5 Export | **Done except for the test in SketchUp itself**, 24 December 2026 |
-| 6 Advanced features, including DWG | **In progress.** Stairs, materials and roofs are done |
+| 6 Advanced features, including DWG | **In progress.** Stairs, materials, roofs and furniture are done |
 
 ## Phase 6: Advanced features
 
@@ -111,6 +111,45 @@ Known limits:
 - Internal walls end at the storey height, also below a roof with a thickness. There is no ceiling.
 - A courtyard cannot be told from a room, so it gets a roof if walls enclose it on all sides.
 - A roof line in the drawing is not read. The edge comes from the walls and the overhang.
+
+### Furniture
+
+- **Found in the drawing**: beds, sofas, chairs, tables, cabinets, counters, appliances, toilets, basins, bathtubs,
+  showers and anything else on a layer for furniture. With outline, and the front where the lines show it. As blocks,
+  polylines or loose lines, also a table with its chairs, and counters that only walls close.
+- **Corrected in the plan and in 3D**: kind, front, size, height, place, material. Pieces of the same kind and size can be
+  selected together. A missing piece can be drawn as a rectangle or a circle.
+- **Built in 3D** as one closed solid each, in simple forms that can be recognised, and exported in all three files.
+- **Nothing is made up.** A plan shows no heights, so they are asked for by kind. Furniture without one is left out of the
+  3D model, which says so, and the rest is built all the same. What a piece is comes from its name, never from its size.
+
+| Check | Result |
+|---|---|
+| Unit and integration tests | 1,595 pass: 1,271 processor, 98 Worker, 209 web, 17 shared |
+| Browser tests against all three services and a production build | 39 pass, two of them for furniture |
+| 600 generated rooms with 7,484 pieces in five ways of drawing (`uv run python -m evaluation.furniture --count 600`) | Every kind and every front right. 7,471 outlines right, 11 wrong, 2 too many |
+| 600 more that were not used for tuning (`--first 9000`) | Every kind and front right. 7,422 outlines right, 8 wrong, 7 too many |
+| 216 drawings of 12 plans in 18 styles, compared with the version before furniture | The same scores for walls, doors, columns, stairs and rooms. All furniture in them found |
+| 120 random rooms with 1,662 pieces, many of them overlapping | All closed, none above its height, no two in the same place |
+| A furnished flat and a room with every kind opened in Blender 4.2 | Closed, with the same volume in all three formats |
+| Eight drawings with up to 60,000 lines of furniture, also in heaps | The walls are found in all of them, at most 19 seconds for the search |
+
+What the tests found:
+
+- Some of those heavy drawings ran out of time or memory because of their furniture, so the walls were lost as well. What is
+  too dense is now left out, with a note that names the block or layer.
+- Nightstands close to a bed were joined with it, and the open doors of a wardrobe became pieces of their own. Both are
+  fixed.
+
+Known limits:
+
+- **The symbols in these tests are our own.** How well this works with the blocks that people really use has to be measured
+  on real plans.
+- The kind depends on the name. A block "F12" is "other furniture" until a person chooses.
+- A bed with nightstands in a block without a name, or drawn as loose lines, is sometimes one piece. So are chairs that are
+  pushed under a table and drawn as loose lines.
+- The forms are symbols and not products. A counter around a corner can be moved, but its size cannot be changed.
+- No wall cupboards: everything stands on the floor.
 
 ## Phase 5: Export
 
@@ -270,8 +309,8 @@ crossing themselves. Each has a rule now (see [Geometry](geometry.md#drawings-th
 
 ### Known limits
 
-- Doors and windows are only openings. Stairs, roofs, ceilings and furniture are not built. The panel says what
-  was left out.
+- Doors and windows are only openings. Ceilings are not built. Stairs, roofs and furniture followed in
+  Phase 6. The panel says what was left out.
 - The faces are divided into triangles, as GLB requires. Whether SketchUp joins them again on import is open.
 - One storey, on level ground. Floor slabs have one thickness.
 - An opening that reaches into a corner is cut only from its own wall. The plan points it out.
@@ -339,7 +378,6 @@ predict the result on a student's drawing.
 - One floor per file. Several plans side by side end up in one plan.
 - Stairs are only an outline, and a rectangular column can be moved but not resized: draw it again.
 - Undo ends when the page is closed. Only the current version of a plan is kept.
-- Furniture is recognised to keep it out of the walls, but it is not part of the plan.
 
 ## Phase 1: CAD foundation
 

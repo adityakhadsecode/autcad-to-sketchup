@@ -28,6 +28,8 @@ class DetectionSettings:
     max_tread: float = 450.0
     min_column: float = 100.0
     max_column: float = 2000.0
+    #: How often lines of furniture may touch or cross each other in one drawing.
+    max_furniture_contacts: int = 200_000
     #: The shorter side of a piece of furniture.
     min_furniture: float = 120.0
     #: Loose shapes narrower than this belong to what they touch, if there is anything.

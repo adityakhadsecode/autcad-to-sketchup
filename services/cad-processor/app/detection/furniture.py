@@ -85,8 +85,11 @@ def _loop(ring: Ring) -> np.ndarray:
 
 def find_furniture(
     linework: Linework, settings: DetectionSettings, solid: Polygon | MultiPolygon | None = None
-) -> list[FoundFurniture]:
-    """`solid` is where walls and columns are, in the coordinates of the linework."""
+) -> tuple[list[FoundFurniture], list[str]]:
+    """The pieces, and the names of blocks and layers with too many lines to tell pieces apart.
+
+    `solid` is where walls and columns are, in the coordinates of the linework.
+    """
     blocks: dict[str, _Drawn] = defaultdict(_Drawn)
     loose = _Drawn()
     owners = _Owners(linework)
@@ -97,13 +100,53 @@ def find_furniture(
             owner = owners.of(shape.item.block)
             if owner != "nothing":
                 getattr(blocks[owner] if owner else loose, name).append(shape)
+    crowded = _crowded([loose, *blocks.values()], settings.max_furniture_contacts)
+    names = [linework.nesting[block][0] for block in blocks if id(blocks[block]) in crowded]
+    if id(loose) in crowded:
+        names += sorted({shape.item.layer for shape in (*loose.segments, *loose.rings)})
+        loose = _Drawn()
     found = []
     for block, drawn in blocks.items():
-        found += _in_block(drawn, block, *owners.kind(block), linework.nesting[block][0], settings)
+        if id(drawn) not in crowded:
+            name = linework.nesting[block][0]
+            found += _in_block(drawn, block, *owners.kind(block), name, settings)
     found += _loose(loose, settings)
     if solid is not None and not solid.is_empty:
         found += _built_in(loose, solid, [piece.outline for piece in found], settings)
-    return _without_details(found)
+    return _without_details(found), list(dict.fromkeys(names))
+
+
+def _crowded(groups: Sequence[_Drawn], limit: int) -> set[int]:
+    """Groups, by `id`, to leave out so that all others together stay within the limit.
+
+    Where thousands of lines cross each other, there are too many areas between them to look at.
+    A plan must not fail because of its furniture.
+    """
+    result = set()
+    for count, index in sorted((_contacts(group, limit), i) for i, group in enumerate(groups)):
+        limit -= count
+        if limit < 0:
+            result.add(id(groups[index]))
+    return result
+
+
+def _contacts(drawn: _Drawn, limit: int) -> int:
+    """How many pairs of lines or closed shapes touch or hold each other.
+
+    Those that cross count more. Lines of real furniture mostly meet at their ends, while the
+    areas between lines that cross grow together to large ones. Counts no further than the limit.
+    """
+    shapes = [shapely.linestrings(line) for line in drawn.lines()]
+    shapes += [polygon for ring in drawn.rings for polygon in _valid(ring.points)]
+    tree = STRtree(shapes)
+    count = 0
+    for start in range(0, len(shapes), 64):
+        some = shapes[start : start + 64]
+        count += tree.query(some, predicate="intersects").shape[1]
+        count += 5 * tree.query(some, predicate="crosses").shape[1]
+        if count > 2 * limit:
+            break
+    return count // 2
 
 
 # --- Names ---
@@ -514,22 +557,26 @@ def _built_in(
     nodes = shapely.union_all(edges, grid_size=0.1)
     faces = np.array(shapely.get_parts(shapely.polygonize([nodes])), dtype=object)
     shapely.prepare(solid)
+    near_walls = solid.buffer(_NEAR)
+    shapely.prepare(near_walls)
     faces = faces[~shapely.intersects(solid, shapely.point_on_surface(faces))]
     # A room is wide. What is left of it next to a counter is no piece of furniture.
     cores = shapely.buffer(faces, -settings.max_built_in / 2.0, join_style="mitre")
     faces = faces[shapely.is_empty(cores)]
     result = []
     for area in polygon_parts(_filled(shapely.union_all(faces, grid_size=0.1))):
+        outline = area.exterior
+        if outline.length > 2.0 * settings.max_built_in_length:
+            continue
+        if not near_walls.intersects(outline):
+            continue
+        if shapely.intersection(outline, near_walls).length < 0.2 * outline.length:
+            continue
         near = sorted(tree.query(area.buffer(_NEAR), predicate="intersects").tolist())
         if not near:
             continue
         front = shapely.union_all(paths[owners[near]])
-        outline = area.exterior
-        shown = shapely.intersection(outline, front.buffer(_NEAR)).length
-        at_wall = shapely.intersection(outline, solid.buffer(_NEAR)).length
-        if min(shown, at_wall) < 0.2 * outline.length:
-            continue
-        if outline.length > 2.0 * settings.max_built_in_length:
+        if shapely.intersection(outline, front.buffer(_NEAR)).length < 0.2 * outline.length:
             continue
         ids = list(dict.fromkeys(items[owners[index]].item.id for index in near))
         layer = items[owners[near[0]]].item.layer
@@ -726,10 +773,17 @@ def _main_angle(pairs: np.ndarray) -> float:
     angles = np.degrees(np.arctan2(offsets[:, 1], offsets[:, 0])) % 90.0
     # Short lines are mostly parts of curves.
     weights = lengths * np.minimum(lengths / 100.0, 1.0)
-    apart = np.abs((angles[:, None] - angles[None, :] + 45.0) % 90.0 - 45.0)
-    best = int((weights[None, :] * (apart < 1.0)).sum(axis=1).argmax())
-    near = apart[best] < 1.0
-    shift = (angles[near] - angles[best] + 45.0) % 90.0 - 45.0
+    # For every line, the weight of all lines within one degree. 0° and 90° are the same.
+    order = np.argsort(angles, kind="stable")
+    around = np.concatenate([angles[order] - 90.0, angles[order], angles[order] + 90.0])
+    total = np.concatenate([[0.0], np.cumsum(np.tile(weights[order], 3))])
+    first = np.searchsorted(around, angles - 1.0, side="right")
+    last = np.searchsorted(around, angles + 1.0, side="left")
+    # Rounded, so that the first of several equal ones is taken.
+    best = int(np.round(total[last] - total[first], 3).argmax())
+    shift = (angles - angles[best] + 45.0) % 90.0 - 45.0
+    near = np.abs(shift) < 1.0
+    shift = shift[near]
     mean = np.average(shift, weights=weights[near]) if weights[near].any() else 0.0
     return math.radians(float(angles[best] + mean))
 

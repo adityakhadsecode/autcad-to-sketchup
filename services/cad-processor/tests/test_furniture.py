@@ -204,6 +204,48 @@ def test_too_many_pieces_are_no_reason_to_refuse_a_plan(parse, new_doc, monkeypa
     assert [issue.code for issue in result.report.issues] == ["furniture_left_out"]
 
 
+def test_furniture_that_is_too_dense_costs_no_walls(parse, new_doc):
+    doc = new_doc()
+    msp = room(doc)
+    for step in range(400):
+        place = 1000 + step * 9
+        msp.add_line((place, 1000), (place, 4600), dxfattribs={"layer": "A-FURN"})
+        msp.add_line((1000, place), (4600, place), dxfattribs={"layer": "A-FURN"})
+    chair = doc.blocks.new("CHAIR")
+    rectangle(chair, 0, 0, 450, 450)
+    msp.add_blockref("CHAIR", (5000, 5000))
+    result = detect(parse(doc), m.DetectionOptions(unit="mm"))
+    assert len(result.model.walls) == 4
+    assert [piece.kind for piece in result.model.furniture] == ["chair"]
+    [issue] = result.report.issues
+    assert (issue.code, issue.severity) == ("furniture_left_out", "warning")
+    assert issue.message == (
+        "Some furniture in “A-FURN” was left out, because too many lines cross each other."
+    )
+
+
+def test_the_simplest_furniture_is_kept_when_there_is_too_much(parse, new_doc):
+    doc = new_doc()
+    msp = room(doc)
+    for name, lines in (("SOFA", 60), ("CHAIR", 0), ("BED", 40)):
+        block = doc.blocks.new(name)
+        rectangle(block, 0, 0, 900, 1900)
+        for line in range(lines):
+            block.add_line((0, 20 + line * 20), (900, 20 + line * 20))
+    for index, name in enumerate(("SOFA", "CHAIR", "BED")):
+        msp.add_blockref(name, (500 + index * 1500, 500))
+
+    def kinds(limit: int):
+        settings = DetectionSettings(max_furniture_contacts=limit)
+        result = detect(parse(doc), m.DetectionOptions(unit="mm"), settings)
+        return [p.kind for p in result.model.furniture], [i.message for i in result.report.issues]
+
+    assert kinds(200_000) == (["sofa", "chair", "bed"], [])
+    few, [message] = kinds(200)
+    assert few == ["chair", "bed"]
+    assert "“SOFA” was left out" in message
+
+
 @pytest.mark.parametrize("seed", range(20_000, 20_012))
 def test_random_symbols(seed, tmp_path):
     scene = random_scene(seed)
