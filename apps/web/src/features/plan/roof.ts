@@ -1,5 +1,5 @@
 /** What the roof of a plan can do: its forms, its low side, and which walls end in a gable. */
-import type { BuildingModel, Point, ResolvedRoof, Resolution, Roof, RoofForm, Wall } from "@planform/shared";
+import { type BuildingModel, type Point, type ResolvedRoof, type Resolution, type Roof, type RoofForm, type Wall, arcOf } from "@planform/shared";
 import { direction, lengthOf } from "./lines";
 import type { Edge } from "./stairs";
 
@@ -24,7 +24,8 @@ export const angleBetween = (a: number, b: number) => Math.abs(((a - b + 540) % 
 /** How far the walls are turned against the drawing, from -45° to 45°. What most of their length says. */
 function turnOf(walls: readonly Wall[]): number {
   const groups: { angle: number; length: number }[] = [];
-  for (const wall of [...walls].sort((a, b) => lengthOf(b) - lengthOf(a))) {
+  const straight = walls.filter((wall) => !arcOf(wall));
+  for (const wall of straight.sort((a, b) => lengthOf(b) - lengthOf(a))) {
     const angle = angleOf(direction(wall)) % 90;
     // 89.9° and 0.1° are the same.
     const group = groups.find((item) => Math.min(Math.abs(item.angle - angle), 90 - Math.abs(item.angle - angle)) < 1);

@@ -2,7 +2,7 @@
 import type { BuildingModel, DetectionReport, ModelIssue, Point, Resolution } from "@planform/shared";
 import { plural } from "@/lib/format";
 import { type ElementKind, type ModelElement, elementsOf, findWall } from "./edit";
-import { middle, pointAt } from "./lines";
+import { lengthOf, pointAt } from "./lines";
 
 /** Below this, a result is shown as uncertain. */
 export const SURE = 0.7;
@@ -19,7 +19,7 @@ export const isUncertain = ({ element }: ModelElement) => element.source.confide
 export function elementCenter(model: BuildingModel, { kind, element }: ModelElement): Point | null {
   switch (kind) {
     case "wall":
-      return middle(element.start, element.end);
+      return pointAt(element, lengthOf(element) / 2);
     case "opening": {
       const wall = findWall(model, element.wall_id);
       return wall && pointAt(wall, element.position);

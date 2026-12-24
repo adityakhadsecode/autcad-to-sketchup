@@ -62,7 +62,7 @@ export const TOOL_INFO: Record<Tool, { label: string; key: string; hint: string 
   wall: {
     label: "Wall",
     key: "W",
-    hint: "Click the start, then each corner. Click the last point again to stop.",
+    hint: "Click the start, then each corner. Click the last point again to stop. To curve a wall, select it afterwards.",
   },
   door: { label: "Door", key: "D", hint: "Click the wall where the middle of the door is." },
   window: { label: "Window", key: "N", hint: "Click the wall where the middle of the window is." },

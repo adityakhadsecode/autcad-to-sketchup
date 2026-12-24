@@ -1,7 +1,7 @@
 /** Finds the point that a person most likely means when pointing somewhere in the plan. */
 import type { BuildingModel, Point } from "@planform/shared";
 import { distance } from "@/features/drawing/geometry";
-import { type Ends, along, beside, crossing, direction, leftOf, lengthOf, pointAt } from "./lines";
+import { type Ends, along, beside, crossing, direction, directionAt, leftOf, lengthOf, pointAt } from "./lines";
 
 export interface Snap {
   point: Point;
@@ -42,7 +42,7 @@ export function snap(model: BuildingModel, raw: Point, options: Options): Snap {
     // Stop where the straight line meets a wall.
     let best: Point | null = null;
     for (const wall of walls) {
-      const hit = crossing(ray, wall);
+      const hit = crossing(ray, wall, point);
       if (!hit || distance(hit, point) > (best ? distance(best, point) : reach)) continue;
       const position = along(wall, hit);
       if (position >= -reach && position <= lengthOf(wall) + reach) best = hit;
@@ -78,7 +78,10 @@ function straightRay(model: BuildingModel, from: Point, raw: Point, reach: numbe
       Math.abs(beside(wall, from)) <= reach / 100 &&
       along(wall, from) >= -reach / 100 &&
       along(wall, from) <= lengthOf(wall) + reach / 100;
-    if (touches) directions.push(direction(wall), leftOf(direction(wall)));
+    if (touches) {
+      const way = directionAt(wall, along(wall, from));
+      directions.push(way, leftOf(way));
+    }
   }
   let best: { ray: Ends; away: number } | null = null;
   for (const [x, y] of directions) {

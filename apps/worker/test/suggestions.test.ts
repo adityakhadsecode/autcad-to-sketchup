@@ -139,6 +139,16 @@ describe("the description of a plan", () => {
     expect(plan.materials).toEqual(expect.arrayContaining(["Oak", "Brick"]));
   });
 
+  it("measures curved walls along the curve", () => {
+    const { model, resolution } = house();
+    const walls = model.walls.map((wall) => (wall.id === "wall-east" ? { ...wall, bulge: 1 } : wall));
+    const { plan } = describePlan({ ...model, walls }, resolution, []);
+    // Half a circle with a radius of 2 m, on the right of the house.
+    expect(listOf(plan, "walls")[1]).toMatchObject({ length: 6283, curve_radius: 2000, at: [100, 50], rooms: ["outside"] });
+    expect(listOf(plan, "walls")[0]).not.toHaveProperty("curve_radius");
+    expect(listOf(plan, "openings")[0]).toMatchObject({ id: "o1", wall: "w2", width: 900 });
+  });
+
   it("holds neither IDs nor coordinates of the plan", () => {
     const { model, resolution } = house();
     const text = JSON.stringify(describePlan(model, resolution, []).plan);

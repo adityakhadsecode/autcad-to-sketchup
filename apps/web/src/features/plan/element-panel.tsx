@@ -11,6 +11,7 @@ import {
   type Stair,
   type Unit,
   type Wall,
+  arcOf,
   openingKindSchema,
 } from "@planform/shared";
 import { useId, useRef, useState } from "react";
@@ -24,6 +25,7 @@ import {
   type Side,
   approve,
   assignMaterial,
+  bendWall,
   elementsOf,
   findWall,
   moveElement,
@@ -48,7 +50,7 @@ import {
 import type { EditorState, PlanEditor } from "./editor";
 import { alike, canResize, frontEdge, frontsOf, hasFront, sizeOf } from "./furniture";
 import { FurnitureKindField } from "./furniture-kind-field";
-import { lengthOf } from "./lines";
+import { chordOf, lengthOf } from "./lines";
 import { findMaterial, wallKind } from "./materials";
 import { MaterialSelect } from "./materials-panel";
 import { ELEMENT_NAMES, FURNITURE_NAMES, OPENING_NAMES } from "./names";
@@ -277,7 +279,9 @@ function WallFields({ editor, state, unit, walls }: FieldProps & { walls: Wall[]
             label="Length"
             unit={unit}
             value={lengthOf(single)}
-            hint="Measured along the centre line."
+            max={arcOf(single) ? arcOf(single)!.radius * Math.PI : undefined}
+            because="half a circle"
+            hint={arcOf(single) ? "Measured along the curve, in the middle of the wall." : "Measured along the centre line."}
             onChange={(value) => {
               if (value) editor.apply((base) => setWallLength(base, single.id, value, moving));
             }}
@@ -291,6 +295,7 @@ function WallFields({ editor, state, unit, walls }: FieldProps & { walls: Wall[]
             ]}
             onChange={setMoving}
           />
+          <CurveFields editor={editor} unit={unit} wall={single} />
         </>
       )}
       {single && (
@@ -308,6 +313,55 @@ function WallFields({ editor, state, unit, walls }: FieldProps & { walls: Wall[]
         <Button size="sm" className="mt-1.5" onClick={() => editor.selectAll(alike.map(({ id }) => id))}>
           Select all {alike.length} walls of this thickness
         </Button>
+      )}
+    </>
+  );
+}
+
+/** Bends a wall between its ends, which stay where they are. */
+function CurveFields({ editor, unit, wall }: { editor: PlanEditor; unit: Unit; wall: Wall }) {
+  const arc = arcOf(wall);
+  const half = lengthOf(chordOf(wall)) / 2;
+  const bend = (bulge: number) => editor.apply((base) => bendWall(base, wall.id, bulge));
+  // Counter-clockwise from A to B means that the middle is on the right.
+  const side = wall.bulge > 0 ? -1 : 1;
+  return (
+    <>
+      <LengthField
+        label="Curve"
+        unit={unit}
+        value={arc ? Math.abs(wall.bulge) * half : null}
+        empty="Straight"
+        allowZero
+        max={half}
+        because="half a circle"
+        hint="How far its middle is from the straight line between A and B."
+        onChange={(rise) => bend(-side * ((rise ?? 0) / half))}
+      />
+      {arc && (
+        <>
+          <LengthField
+            label="Radius"
+            unit={unit}
+            value={arc.radius}
+            min={half}
+            because="half a circle"
+            onChange={(radius) => {
+              if (radius) bend(-side * Math.tan(Math.asin(Math.min(1, half / radius)) / 2));
+            }}
+          />
+          <ChoiceField
+            label="Curves to the"
+            value={side > 0 ? "left" : "right"}
+            options={[
+              { value: "left", label: "Left" },
+              { value: "right", label: "Right" },
+            ]}
+            onChange={(value) => {
+              if ((value === "left") !== side > 0) bend(-wall.bulge);
+            }}
+          />
+        </>
       )}
     </>
   );

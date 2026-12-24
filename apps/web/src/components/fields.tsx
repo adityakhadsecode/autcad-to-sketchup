@@ -35,17 +35,21 @@ interface LengthFieldProps {
   allowZero?: boolean;
   /** The most that is possible. */
   max?: number;
+  min?: number;
+  /** Why there is a limit, if not for lack of room. */
+  because?: string;
   hint?: React.ReactNode;
   onChange: (value: number | null) => void;
 }
 
 /** A length in drawing units. Other units can be typed as well, for example "9 in" or "0.23 m". */
-export function LengthField({ label, value, unit, empty, allowZero = false, max = Infinity, hint, onChange }: LengthFieldProps) {
+export function LengthField(props: LengthFieldProps) {
+  const { label, value, unit, empty, hint, onChange } = props;
   const id = useId();
   const [draft, setDraft] = useState<string | null>(null);
   const dropped = useRef(false);
   const shown = value === null ? "" : lengthInput(value, unit);
-  const problem = draft === null ? null : problemWith(draft, unit, empty !== undefined, allowZero, max);
+  const problem = draft === null ? null : problemWith(draft, props);
 
   const commit = () => {
     if (draft === null || problem) return;
@@ -95,11 +99,18 @@ export function LengthField({ label, value, unit, empty, allowZero = false, max 
   );
 }
 
-function problemWith(text: string, unit: Unit, optional: boolean, allowZero: boolean, max: number): string | null {
-  if (!text.trim()) return optional ? null : "Enter a length.";
+function problemWith(text: string, limits: LengthFieldProps): string | null {
+  const { unit, empty, allowZero = false, max = Infinity, min = 0, because } = limits;
+  if (!text.trim()) return empty === undefined ? "Enter a length." : null;
   const value = parseLength(text, unit);
   if (value === null) return /\d,\d{3}/.test(text) ? "Write it without the comma." : `Enter a length, such as 100 ${unit}.`;
-  if (value > max * (1 + 1e-9)) return `There is only room for ${lengthInput(max, unit)} ${unit}.`;
+  // What the message says can be typed, although it is rounded.
+  const beyond = (limit: number) => lengthInput(value, unit) !== lengthInput(limit, unit);
+  if (value > max && beyond(max)) {
+    const most = `${lengthInput(max, unit)} ${unit}`;
+    return because ? `At most ${most}: ${because}.` : `There is only room for ${most}.`;
+  }
+  if (value < min && beyond(min)) return `At least ${lengthInput(min, unit)} ${unit}${because ? `: ${because}` : ""}.`;
   return value > 0 || allowZero ? null : "Enter a length above 0.";
 }
 

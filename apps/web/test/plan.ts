@@ -7,6 +7,7 @@ export const wall = (id: string, start: Point, end: Point, thickness: number | n
   id,
   start,
   end,
+  bulge: 0,
   thickness,
   height: null,
   classification: null,

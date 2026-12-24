@@ -50,7 +50,7 @@ import {
   updateWalls,
 } from "./edit";
 import { canResize, sizeOf } from "./furniture";
-import { beside, direction, dot, isParallel, leftOf, lengthOf } from "./lines";
+import { beside, direction, directionAt, dot, isParallel, leftOf, lengthOf } from "./lines";
 import { FINISH_NAMES, findMaterial, isFull, wallKind, withMaterial } from "./materials";
 import { FURNITURE_NAMES } from "./names";
 import { ROOF_NAMES, hasSides, lowSide, lowSides, sideAbove, turnable } from "./roof";
@@ -556,7 +556,7 @@ class Draft {
     const ahead = this.of("opening").flatMap(({ id }) => {
       const place = places.get(id);
       const wall = place && findWall(this.model, place.wall_id);
-      return wall ? [{ place, wall, forward: dot(direction(wall), vector) }] : [];
+      return wall ? [{ place, wall, forward: dot(directionAt(wall, place.position), vector) }] : [];
     });
     ahead.sort((a, b) => Math.sign(b.forward) * b.place.position - Math.sign(a.forward) * a.place.position);
     for (const { place, wall, forward } of ahead) {

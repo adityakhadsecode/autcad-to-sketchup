@@ -8,3 +8,4 @@ export * from "./contracts/queue";
 export * from "./contracts/dxf-signature";
 export * from "./materials";
 export * from "./measures";
+export * from "./arc";

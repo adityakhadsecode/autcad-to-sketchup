@@ -14,6 +14,9 @@ import {
   type Resolution,
   type Unit,
   type Wall,
+  arcOf,
+  lengthAlong,
+  placeOn,
 } from "@planform/shared";
 
 /** More than these are not listed one by one, to keep the request small. They still belong to groups. */
@@ -110,17 +113,11 @@ export function describePlan(
     return space ? ((space.room_id && names.get(space.room_id)) ?? "unnamed") : null;
   };
   const besideWall = (wall: Wall, from: number, to: number, samples: number): string[] => {
-    const [dx, dy] = [wall.end[0] - wall.start[0], wall.end[1] - wall.start[1]];
-    const length = Math.hypot(dx, dy) || 1;
     const away = (wall.thickness ?? 0) / 2 + 20 / MM_PER_UNIT[unit];
     const found = new Set<string>();
     for (const side of [1, -1]) {
       for (let index = 0; index < samples; index++) {
-        const along = (from + ((index + 0.5) / samples) * (to - from)) / length;
-        const room = roomAt([
-          wall.start[0] + dx * along - (dy / length) * away * side,
-          wall.start[1] + dy * along + (dx / length) * away * side,
-        ]);
+        const room = roomAt(placeOn(wall, from + ((index + 0.5) / samples) * (to - from), away * side));
         if (room) found.add(room);
         else if (positionOf(wall) === "external") found.add("outside");
       }
@@ -141,24 +138,24 @@ export function describePlan(
 
   const walls = listed(model.walls).map((wall) => {
     const [dx, dy] = [wall.end[0] - wall.start[0], wall.end[1] - wall.start[1]];
-    const length = Math.hypot(dx, dy);
+    const length = lengthAlong(wall);
+    const arc = arcOf(wall);
     return compact({
       id: names.get(wall.id),
       position: positionOf(wall),
       runs: Math.abs(dx) > 2 * Math.abs(dy) ? "left-right" : Math.abs(dy) > 2 * Math.abs(dx) ? "up-down" : "diagonal",
       length: size(length),
+      curve_radius: arc && size(arc.radius),
       thickness: wall.thickness === null ? "unknown" : size(wall.thickness),
       height: wall.height && size(wall.height),
       rooms: besideWall(wall, 0, length, SAMPLES),
-      at: at([(wall.start[0] + wall.end[0]) / 2, (wall.start[1] + wall.end[1]) / 2]),
+      at: at(placeOn(wall, length / 2)),
       roof_above: pitched ? gables.get(wall.id) : null,
       material: material(wall.material),
     });
   });
   const openings = listed(model.openings).map((opening) => {
     const wall = wallsById.get(opening.wall_id)!;
-    const length = Math.hypot(wall.end[0] - wall.start[0], wall.end[1] - wall.start[1]) || 1;
-    const middle = opening.position / length;
     return compact({
       id: names.get(opening.id),
       kind: opening.kind,
@@ -167,10 +164,7 @@ export function describePlan(
       sill: opening.sill === null ? null : size(opening.sill),
       wall: names.get(wall.id),
       between: besideWall(wall, opening.position, opening.position, 1),
-      at: at([
-        wall.start[0] + (wall.end[0] - wall.start[0]) * middle,
-        wall.start[1] + (wall.end[1] - wall.start[1]) * middle,
-      ]),
+      at: at(placeOn(wall, opening.position)),
     });
   });
   const columns = listed(model.columns).map(({ id, shape, height, material: own }) =>
@@ -332,7 +326,7 @@ function sizeOf(shape: ColumnShape, front: number | null, size: (value: number) 
 /** Where a point is within the plan: [from the left, from the bottom], from 0 to 100. */
 function placer({ walls, columns, stairs, furniture, rooms }: BuildingModel): (point: Point) => Point {
   const { min, max } = boxOf([
-    ...walls.flatMap(({ start, end }) => [start, end]),
+    ...walls.flatMap((wall) => [wall.start, wall.end, placeOn(wall, lengthAlong(wall) / 2)]),
     ...columns.map(({ shape }) => centerOf(shape)),
     ...stairs.flatMap(({ outline }) => outline),
     ...furniture.map(({ shape }) => centerOf(shape)),

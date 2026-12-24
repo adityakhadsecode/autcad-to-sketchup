@@ -141,6 +141,7 @@ export function buildingModel(walls = 1): BuildingModel {
       id: `w${index + 1}`,
       start: [0, index * 1000],
       end: [5000, index * 1000],
+      bulge: 0,
       thickness: 200,
       height: null,
       classification: null,

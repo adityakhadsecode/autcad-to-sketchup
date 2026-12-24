@@ -22,28 +22,35 @@ import {
   type Room,
   type Stair,
   type Wall,
+  arcOf,
 } from "@planform/shared";
 import { distance } from "@/features/drawing/geometry";
 import { type FurnitureSize, resized as resizedPiece, shiftedShape, turned as turnedPiece } from "./furniture";
 import {
   type Ends,
+  type Side,
   add,
   along,
   beside,
+  chordOf,
+  cross,
   crossing,
   direction,
+  directionAt,
   dot,
   isParallel,
   leftOf,
   lengthOf,
   pointAt,
   scaled,
+  subtract,
+  withEnd,
 } from "./lines";
 import { AS_KIND, freeName, isFull, presetOf, withMaterial } from "./materials";
 import { turnable } from "./roof";
 import { type StairForm, type StairSize, resized, shifted, straightIn, turned, withForm } from "./stairs";
 
-export type Side = "start" | "end";
+export type { Side } from "./lines";
 export type ModelElement =
   | { kind: "wall"; element: Wall }
   | { kind: "opening"; element: Opening }
@@ -345,6 +352,8 @@ export function remove(model: BuildingModel, ids: ReadonlySet<string>): Building
 
 const other = (side: Side): Side => (side === "start" ? "end" : "start");
 
+const lineOf = ({ start, end, bulge }: Wall): Ends => ({ start, end, bulge });
+
 /** Whether `point` lies on the wall, but not at one of its ends. */
 function isInside(line: Ends, point: Point, near: number): boolean {
   const position = along(line, point);
@@ -360,13 +369,16 @@ function reshape(model: BuildingModel, changes: ReadonlyMap<string, Ends>): Buil
   const all = new Map(changes);
   for (const wall of model.walls) {
     if (changes.has(wall.id)) continue;
-    const ends: Ends = { start: wall.start, end: wall.end };
+    let ends = lineOf(wall);
     for (const side of ["start", "end"] as const) {
       for (const [id, changed] of changes) {
         const before = findWall(model, id);
         if (!before || !isInside(before, wall[side], near)) continue;
-        const follow = crossing(wall, changed) ?? pointAt(changed, along(changed, wall[side]));
-        if (distance(follow, wall[side]) > near / 1000) ends[side] = follow;
+        const position = along(before, wall[side]);
+        // The same place on a wall that is bent now, as far along it as before.
+        const place = arcOf(changed) ? pointAt(changed, (position / lengthOf(before)) * lengthOf(changed)) : null;
+        const follow = crossing(wall, changed, place ?? undefined) ?? place ?? pointAt(changed, along(changed, wall[side]));
+        if (distance(follow, wall[side]) > near / 1000) ends = withEnd(ends, side, follow);
       }
     }
     if (ends.start === wall.start && ends.end === wall.end) continue;
@@ -387,8 +399,15 @@ function reshape(model: BuildingModel, changes: ReadonlyMap<string, Ends>): Buil
       const ends = all.get(opening.wall_id);
       const wall = ends && findWall(model, opening.wall_id);
       if (!ends || !wall) return opening;
-      const position = along(ends, pointAt(wall, opening.position));
-      return { ...opening, position: Math.max(0, position) };
+      const place = pointAt(wall, opening.position);
+      if ((ends.bulge ?? 0) !== wall.bulge && Math.abs(beside(ends, place)) > near) {
+        // A wall that is bent takes its openings along.
+        const length = lengthOf(ends);
+        const share = (opening.position / lengthOf(wall)) * length;
+        const position = opening.width <= length ? fitPosition({ ...wall, ...ends }, share, opening.width) : share;
+        return { ...opening, position };
+      }
+      return { ...opening, position: Math.max(0, along(ends, place)) };
     }),
   };
 }
@@ -405,7 +424,7 @@ function endsAt(model: BuildingModel, point: Point, except: ReadonlySet<string>)
   );
 }
 
-/** Moves one end of a wall. Walls that meet there come along, unless `alone`. */
+/** Moves one end of a wall. Walls that meet there come along, unless `alone`. A curve keeps its form. */
 export function moveWallEnd(
   model: BuildingModel,
   id: string,
@@ -415,12 +434,43 @@ export function moveWallEnd(
 ): BuildingModel {
   const wall = findWall(model, id);
   if (!wall) return model;
-  const changes = new Map<string, Ends>([[id, { start: wall.start, end: wall.end, [side]: target }]]);
+  const changes = new Map<string, Ends>([[id, withEnd(lineOf(wall), side, target)]]);
   for (const neighbour of alone ? [] : endsAt(model, wall[side], new Set([id]))) {
-    const { start, end } = neighbour.wall;
-    changes.set(neighbour.wall.id, { start, end, [neighbour.side]: target });
+    changes.set(neighbour.wall.id, withEnd(lineOf(neighbour.wall), neighbour.side, target));
   }
   return reshape(model, changes) ?? model;
+}
+
+/**
+ * Bends a wall between its ends, which stay where they are. See `Wall.bulge`: 0 makes it straight, and it
+ * cannot be more than half a circle.
+ */
+export function bendWall(model: BuildingModel, id: string, bulge: number): BuildingModel {
+  const wall = findWall(model, id);
+  const next = Math.abs(bulge) < 1e-6 ? 0 : Math.max(-1, Math.min(1, bulge));
+  if (!wall || next === wall.bulge) return model;
+  return reshape(model, new Map([[id, { start: wall.start, end: wall.end, bulge: next }]])) ?? model;
+}
+
+/** Where a line goes at one of its ends, seen from start to end. */
+const directionOf = (line: Ends, side: Side) => directionAt(line, side === "start" ? 0 : lengthOf(line));
+
+const isAlong = (a: Point, b: Point) => Math.abs(cross(a, b)) < 0.025;
+
+/** The bulges with which a wall runs on smoothly into the walls that it meets. */
+export function smoothBulges(model: BuildingModel, id: string): number[] {
+  const wall = findWall(model, id);
+  if (!wall) return [];
+  const chord = direction(wall);
+  return (["start", "end"] as const).flatMap((side) =>
+    endsAt(model, wall[side], new Set([id])).flatMap((item) => {
+      // The other wall, seen in the direction that this one runs.
+      const way = scaled(directionOf(item.wall, item.side), item.side === side ? -1 : 1);
+      const [from, to] = side === "start" ? [way, chord] : [chord, way];
+      const angle = Math.atan2(cross(from, to), dot(from, to));
+      return Math.abs(angle) > 0.02 && Math.abs(angle) <= Math.PI / 2 + 1e-9 ? [Math.max(-1, Math.min(1, Math.tan(angle / 2)))] : [];
+    }),
+  );
 }
 
 /** The wall together with those that continue it in a straight line. */
@@ -440,8 +490,9 @@ function straightRun(model: BuildingModel, wall: Wall): Set<string> {
 }
 
 /**
- * Moves walls of one straight line sideways, to the left when `offset` is positive. Walls that they meet
- * become longer or shorter, but keep their direction.
+ * Moves walls of one straight line, or one curved wall, sideways: to the left when `offset` is positive.
+ * Walls that they meet become longer or shorter, but keep their direction. For a curved wall, sideways
+ * means square to the line between its ends, so that it still fits the walls that it meets.
  */
 export function offsetWalls(model: BuildingModel, ids: ReadonlySet<string>, offset: number): BuildingModel {
   const walls = model.walls.filter((wall) => ids.has(wall.id));
@@ -453,21 +504,31 @@ export function offsetWalls(model: BuildingModel, ids: ReadonlySet<string>, offs
 
   const changes = new Map<string, Ends>();
   const set = (wall: Wall, side: Side, point: Point) => {
-    const { start, end } = changes.get(wall.id) ?? wall;
-    changes.set(wall.id, { start, end, [side]: point });
+    const before = changes.get(wall.id) ?? lineOf(wall);
+    changes.set(wall.id, ids.has(wall.id) ? { ...before, [side]: point } : withEnd(before, side, point));
   };
   for (const wall of walls) {
     for (const side of ["start", "end"] as const) {
       const point = wall[side];
+      const place = (carrier: Ends) => crossing(carrier, line, point) ?? add(point, shift);
       const others = endsAt(model, point, ids);
-      const carriers = others.filter((item) => !isParallel(item.wall, line));
-      const place = (carrier: Ends) => crossing(carrier, line) ?? add(point, shift);
+      const curves = others.filter((item) => arcOf(item.wall) && isAlong(directionOf(item.wall, item.side), direction(line)));
+      const carriers = others.filter((item) => !isParallel(item.wall, line) && !curves.includes(item));
       const [only] = carriers;
       if (!only) {
         const through = model.walls.find(
           (item) => !ids.has(item.id) && !isParallel(item, line) && isInside(item, point, near),
         );
         set(wall, side, through ? place(through) : add(point, shift));
+        for (const curve of curves) {
+          // A round corner moves as a whole if the wall behind it runs in that direction.
+          const far = other(curve.side);
+          const behind = endsAt(model, curve.wall[far], new Set([...ids, curve.wall.id]));
+          const whole = behind.every((item) => isAlong(directionOf(item.wall, item.side), leftOf(direction(line))));
+          const moved = (end: Side) => (whole || end === curve.side ? add(curve.wall[end], shift) : curve.wall[end]);
+          changes.set(curve.wall.id, { start: moved("start"), end: moved("end"), bulge: curve.wall.bulge });
+          if (whole) for (const item of behind) set(item.wall, item.side, moved(far));
+        }
         continue;
       }
       const inside = carriers.find((item) => isInside(item.wall, place(item.wall), near));
@@ -486,18 +547,37 @@ export function offsetWalls(model: BuildingModel, ids: ReadonlySet<string>, offs
 
 /**
  * Gives a wall a length by moving one of its ends. The wall that crosses it there moves along in parallel,
- * so a room keeps its square corners.
+ * so a room keeps its square corners. A curved wall goes on around the same circle.
  */
 export function setWallLength(model: BuildingModel, id: string, length: number, moving: Side): BuildingModel {
   const wall = findWall(model, id);
   if (!wall || !(length > 0)) return model;
+  const arc = arcOf(wall);
+  if (arc) {
+    // It cannot be more than half a circle.
+    if (length > arc.radius * Math.PI * (1 + 1e-9)) return model;
+    return moveWallEnd(model, id, moving, pointAt(wall, moving === "end" ? length : lengthOf(wall) - length));
+  }
   const fixed = wall[other(moving)];
   const target = add(fixed, scaled(direction({ start: fixed, end: wall[moving] }), length));
   const near = tolerance(model);
+  const corner = endsAt(model, wall[moving], new Set([id])).find((item) => !isParallel(item.wall, wall));
   const across =
-    endsAt(model, wall[moving], new Set([id])).find((item) => !isParallel(item.wall, wall))?.wall ??
-    model.walls.find((item) => item.id !== id && !isParallel(item, wall) && isInside(item, wall[moving], near));
+    corner?.wall ??
+    model.walls.find(
+      (item) => item.id !== id && !arcOf(item) && !isParallel(item, wall) && isInside(item, wall[moving], near),
+    );
   if (!across) return moveWallEnd(model, id, moving, target);
+  if (corner && arcOf(across)) {
+    // Behind a round corner, the next wall is the one that crosses.
+    const far = across[other(corner.side)];
+    const next = endsAt(model, far, new Set([across.id])).find((item) => !arcOf(item.wall) && !isParallel(item.wall, wall));
+    if (next && isAlong(directionOf(across, corner.side), direction(wall))) {
+      const by = subtract(target, wall[moving]);
+      return offsetWalls(model, straightRun(model, next.wall), beside(next.wall, add(far, by)));
+    }
+    return offsetWalls(model, new Set([across.id]), beside(chordOf(across), target));
+  }
   return offsetWalls(model, straightRun(model, across), beside(across, target));
 }
 
@@ -529,7 +609,7 @@ export function addWall(model: BuildingModel, line: Ends, thickness: number | nu
     let best: { point: Point; away: number; wall: Wall; corner: Side | null } | null = null;
     for (const wall of model.walls) {
       const reach = ((thickness ?? 0) + (wall.thickness ?? 0)) * 0.75 + near;
-      const point = crossing(line, wall);
+      const point = crossing(line, wall, line[side]);
       if (!point || distance(point, line[side]) > reach) continue;
       const position = along(wall, point);
       if (position < -reach || position > lengthOf(wall) + reach) continue;
@@ -548,8 +628,7 @@ export function addWall(model: BuildingModel, line: Ends, thickness: number | nu
     }
     ends[side] = point;
     if (corner && !isInside(wall, point, near)) {
-      const { start, end } = joined.get(wall.id) ?? wall;
-      joined.set(wall.id, { start, end, [corner]: point });
+      joined.set(wall.id, withEnd(joined.get(wall.id) ?? lineOf(wall), corner, point));
     }
   }
   if (dot(direction(ends), direction(line)) < 0.5 || lengthOf(ends) <= near) return null;
@@ -557,7 +636,9 @@ export function addWall(model: BuildingModel, line: Ends, thickness: number | nu
   const id = newId("wall");
   const wall: Wall = {
     id,
-    ...ends,
+    start: ends.start,
+    end: ends.end,
+    bulge: 0,
     thickness,
     height: null,
     classification: null,

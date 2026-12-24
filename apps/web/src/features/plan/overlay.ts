@@ -1,7 +1,7 @@
 /** Draws the building model over the drawing and turns pointer input into changes. */
-import type { BuildingModel, Furniture, Opening, Point, Polygon, Stair, Wall } from "@planform/shared";
+import { type BuildingModel, type Furniture, type Opening, type Point, type Polygon, type Stair, type Wall, arcOf } from "@planform/shared";
 import { CANVAS_COLOR } from "@/features/drawing/colors";
-import { distance, distanceToSegment, insideLoops } from "@/features/drawing/geometry";
+import { distance, insideLoops } from "@/features/drawing/geometry";
 import type { CanvasOverlay, Frame, Pointer } from "@/features/drawing/renderer";
 import { formatArea, formatNumber } from "@/lib/format";
 import {
@@ -13,6 +13,7 @@ import {
   addRoom,
   addStair,
   addWall,
+  bendWall,
   dragStep,
   elementsOf,
   findWall,
@@ -20,6 +21,7 @@ import {
   moveElement,
   moveWallEnd,
   offsetWalls,
+  smoothBulges,
   updateOpenings,
 } from "./edit";
 import type { EditorState, PlanEditor } from "./editor";
@@ -30,11 +32,14 @@ import {
   along,
   band,
   beside,
+  chordOf,
   direction,
+  distanceTo,
   leftOf,
   lengthOf,
-  middle,
   openingBand,
+  pointAt,
+  pointsOf,
   rectangle,
   scaled,
   subtract,
@@ -63,6 +68,10 @@ const FONT = '"IBM Plex Sans Condensed", sans-serif';
 
 const SNAP_PIXELS = 10;
 const HANDLE_PIXELS = 9;
+/** The handle that bends a wall is this far beside it, so that the wall itself can still be moved. */
+const BEND_PIXELS = 20;
+/** On shorter walls it would lie between the two other handles. */
+const BENDABLE_PIXELS = 70;
 const PICK_PIXELS = 5;
 /** Walls of unknown thickness are drawn this wide on screen. */
 const THIN_PIXELS = 5;
@@ -70,6 +79,8 @@ const THIN_PIXELS = 5;
 type Drag =
   | { type: "end"; id: string; side: Side }
   | { type: "wall"; id: string; from: Point }
+  /** `grab`: from the middle of the wall to the pointer, square to the line between its ends. */
+  | { type: "bend"; id: string; grab: number }
   | { type: "opening"; id: string; grab: number }
   | { type: "element"; id: string; from: Point }
   | { type: "shape"; from: Point; to: Point };
@@ -154,8 +165,19 @@ export class PlanOverlay implements CanvasOverlay {
         editor.preview((base) => {
           const wall = findWall(base, id);
           if (!wall) return base;
-          const offset = beside(wall, pointer.point) - beside(wall, from);
+          const chord = chordOf(wall);
+          const offset = beside(chord, pointer.point) - beside(chord, from);
           return offsetWalls(base, new Set([id]), rounded(offset, step));
+        });
+        break;
+      }
+      case "bend": {
+        const { id, grab } = dragging;
+        editor.preview((base) => {
+          const wall = findWall(base, id);
+          if (!wall) return base;
+          const chord = chordOf(wall);
+          return bendWall(base, id, this.bulgeFor(base, wall, beside(chord, pointer.point) - grab, pointer));
         });
         break;
       }
@@ -242,6 +264,17 @@ export class PlanOverlay implements CanvasOverlay {
     }
   }
 
+  /** The bulge of a wall whose middle is this far to the left of the line between its ends. */
+  private bulgeFor(model: BuildingModel, wall: Wall, left: number, { pixel, alt }: Pointer): number {
+    const half = lengthOf(chordOf(wall)) / 2;
+    const reach = (SNAP_PIXELS / 2) * pixel;
+    // Straight, or without a corner to the walls that it meets, if that is close.
+    const [best] = (alt ? [] : [0, ...smoothBulges(model, wall.id)])
+      .filter((bulge) => Math.abs(bulge * half + left) <= reach)
+      .sort((a, b) => Math.abs(a * half + left) - Math.abs(b * half + left));
+    return best ?? -rounded(left, dragStep(model)) / half;
+  }
+
   private get drawsCircle(): boolean {
     const { tool, settings } = this.state;
     return (tool === "column" || tool === "furniture") && settings.shapes[tool] === "circle";
@@ -289,7 +322,7 @@ export class PlanOverlay implements CanvasOverlay {
   private wallNear(point: Point, pixel: number): Wall | null {
     let best: { wall: Wall; away: number } | null = null;
     for (const wall of this.state.model.walls) {
-      const away = distanceToSegment(point, wall.start, wall.end) - (wall.thickness ?? 0) / 2;
+      const away = distanceTo(wall, point) - (wall.thickness ?? 0) / 2;
       if (away <= PICK_PIXELS * pixel && away < (best?.away ?? Infinity)) best = { wall, away };
     }
     return best?.wall ?? null;
@@ -337,6 +370,11 @@ export class PlanOverlay implements CanvasOverlay {
       const wall = found.element;
       for (const side of ["end", "start"] as const) {
         if (distance(wall[side], point) <= HANDLE_PIXELS * pixel) return { type: "end", id, side };
+      }
+      const handle = bendHandle(wall, pixel);
+      if (handle && distance(handle.at, point) <= HANDLE_PIXELS * pixel) {
+        const chord = chordOf(wall);
+        return { type: "bend", id, grab: beside(chord, point) - beside(chord, handle.middle) };
       }
     }
     if (this.pick(pointer) !== id) return null;
@@ -487,48 +525,42 @@ export class PlanOverlay implements CanvasOverlay {
     const wall = findWall(this.state.model, opening.wall_id);
     if (!wall) return;
     const thickness = wall.thickness ?? THIN_PIXELS * pixel;
-    const [a, b, c, d] = openingBand(wall, opening, thickness).map((point) => subtract(point, origin)) as [
-      Point,
-      Point,
-      Point,
-      Point,
-    ];
+    const [from, to] = [opening.position - opening.width / 2, opening.position + opening.width / 2];
+    /** Along the wall, at a distance to the left of its centre line. */
+    const run = (left: number) => pointsOf(wall, from, to, left).map((point) => subtract(point, origin));
+    const [right, left] = [run(-thickness / 2), run(thickness / 2)];
+    const [a, b, c, d] = [right[0]!, right.at(-1)!, left.at(-1)!, left[0]!];
     if (!ghost) {
       context.fillStyle = CANVAS_COLOR;
-      const slack = scaled(leftOf(direction(wall)), pixel);
-      context.fill(ring([subtract(a, slack), subtract(b, slack), add(c, slack), add(d, slack)]));
+      context.fill(ring([...run(-thickness / 2 - pixel), ...run(thickness / 2 + pixel).reverse()]));
     }
     const color = PLAN_COLORS[opening.kind];
     context.strokeStyle = color;
     context.lineWidth = 1.5 * pixel;
     const lines = new Path2D();
-    const line = (from: Point, to: Point) => {
-      lines.moveTo(...from);
-      lines.lineTo(...to);
-    };
+    const line = (...points: Point[]) => trace(lines, points);
     line(a, d);
     line(b, c);
     if (opening.kind === "window") {
-      line(a, b);
-      line(d, c);
-      line(middle(a, d), middle(b, c));
+      line(...right);
+      line(...left);
+      line(...run(0));
     } else if (opening.kind === "opening") {
       const dashes = new Path2D();
-      dashes.moveTo(...a);
-      dashes.lineTo(...b);
-      dashes.moveTo(...d);
-      dashes.lineTo(...c);
+      trace(dashes, right);
+      trace(dashes, left);
       context.setLineDash([4 * pixel, 4 * pixel]);
       context.stroke(dashes);
       context.setLineDash([]);
     } else if (opening.swing) {
       const { hinge, side } = opening.swing;
-      const left = side === "left";
-      const [atStart, atEnd] = left ? [d, c] : [a, b];
-      const out = scaled(leftOf(direction(wall)), left ? 1 : -1);
+      const [atStart, atEnd] = side === "left" ? [d, c] : [a, b];
+      // Leaves are flat, also in a curved wall.
+      const way = direction({ start: atStart, end: atEnd });
+      const out = scaled(leftOf(way), side === "left" ? 1 : -1);
       const leaves: [Point, Point][] = [];
-      if (hinge !== "end") leaves.push([atStart, direction(wall)]);
-      if (hinge !== "start") leaves.push([atEnd, scaled(direction(wall), -1)]);
+      if (hinge !== "end") leaves.push([atStart, way]);
+      if (hinge !== "start") leaves.push([atEnd, scaled(way, -1)]);
       const radius = opening.width / leaves.length;
       for (const [pivot, inward] of leaves) {
         line(pivot, add(pivot, scaled(out, radius)));
@@ -540,9 +572,7 @@ export class PlanOverlay implements CanvasOverlay {
         swing.arc(...pivot, radius, from, to, clockwise);
         context.stroke(swing);
       }
-    } else {
-      line(middle(a, d), middle(b, c));
-    }
+    } else line(...run(0));
     context.lineWidth = 1.75 * pixel;
     context.stroke(lines);
   }
@@ -602,7 +632,7 @@ export class PlanOverlay implements CanvasOverlay {
     for (const room of names.values()) label(room.anchor, room.name, null, selection.has(room.id) ? ACCENT : WARN);
   }
 
-  /** Ends and length of the selected wall. */
+  /** Ends and length of the selected wall, and what bends it. */
   private drawHandles(frame: Frame): void {
     const { model, selection, suggested } = this.state;
     const [id = ""] = selection;
@@ -626,18 +656,45 @@ export class PlanOverlay implements CanvasOverlay {
       context.textAlign = "center";
       context.fillText(name, x, y + 4);
     }
+    const handle = bendHandle(wall, 1 / frame.view.scale);
+    if (handle) this.drawBendHandle(frame, wall, handle);
     this.drawLength(frame, wall, (wall.thickness ?? 0) / 2);
+  }
+
+  /** A small arc in a circle, joined to the wall by a short line. */
+  private drawBendHandle({ context, toScreen }: Frame, wall: Wall, { at, middle: from }: BendHandle): void {
+    const [x, y] = toScreen(at);
+    const [mx, my] = toScreen(from);
+    context.strokeStyle = ACCENT;
+    context.lineWidth = 1;
+    context.beginPath();
+    context.moveTo(mx, my);
+    context.lineTo(x, y);
+    context.stroke();
+    context.fillStyle = CANVAS_COLOR;
+    context.lineWidth = 2;
+    context.beginPath();
+    context.arc(x, y, HANDLE_PIXELS - 0.5, 0, 2 * Math.PI);
+    context.fill();
+    context.stroke();
+    // The arc in it lies like the wall, with its back to the wall.
+    context.lineWidth = 1.5;
+    context.beginPath();
+    const angle = Math.atan2(my - y, mx - x);
+    context.arc(x - 3 * Math.cos(angle), y - 3 * Math.sin(angle), 6, angle - 0.95, angle + 0.95);
+    context.stroke();
   }
 
   /** The length of a line, written next to it. */
   private drawLength({ context, view, toScreen }: Frame, line: Ends, clearance: number): void {
     const [from, to] = [toScreen(line.start), toScreen(line.end)];
     if (distance(from, to) < 60) return;
-    const text = `${formatNumber(lengthOf(line), 2)} ${this.state.model.unit}`;
-    const [x, y] = middle(from, to);
-    let angle = Math.atan2(to[1] - from[1], to[0] - from[0]);
-    // Never upside down.
-    if (angle > Math.PI / 2 + 0.01 || angle <= -Math.PI / 2 + 0.01) angle += Math.PI;
+    const { unit } = this.state.model;
+    const arc = arcOf(line);
+    const radius = arc ? `, radius ${formatNumber(arc.radius, 2)} ${unit}` : "";
+    const text = `${formatNumber(lengthOf(line), 2)} ${unit}${radius}`;
+    const [x, y] = toScreen(pointAt(line, lengthOf(line) / 2));
+    const angle = readable(from, to);
     context.save();
     context.translate(x, y);
     context.rotate(angle);
@@ -712,6 +769,28 @@ export class PlanOverlay implements CanvasOverlay {
   }
 }
 
+/** The angle of text along a line on screen, so that it is never upside down. */
+function readable(from: Point, to: Point): number {
+  const angle = Math.atan2(to[1] - from[1], to[0] - from[0]);
+  return angle > Math.PI / 2 + 0.01 || angle <= -Math.PI / 2 + 0.01 ? angle + Math.PI : angle;
+}
+
+interface BendHandle {
+  at: Point;
+  /** The middle of the wall. */
+  middle: Point;
+}
+
+/** Where the handle that bends a wall is, in the drawing. It keeps off the side where the length is written. */
+export function bendHandle(wall: Wall, pixel: number): BendHandle | null {
+  if (distance(wall.start, wall.end) < BENDABLE_PIXELS * pixel) return null;
+  const centre = pointAt(wall, lengthOf(wall) / 2);
+  // On screen, Y points down.
+  const angle = readable([wall.start[0], -wall.start[1]], [wall.end[0], -wall.end[1]]);
+  const away = (wall.thickness ?? 0) / 2 + BEND_PIXELS * pixel;
+  return { at: add(centre, [-Math.sin(angle) * away, -Math.cos(angle) * away]), middle: centre };
+}
+
 // --- Paths that only change with the model ---
 
 interface Layout {
@@ -767,8 +846,7 @@ function buildLayout({ model, resolution, resolvedModel, suggested }: EditorStat
     const found = resolved.get(wall.id);
     const kind = wall.classification ?? found?.exposure ?? "internal";
     if (wall.thickness === null) {
-      layout.thin.moveTo(...subtract(wall.start, origin));
-      layout.thin.lineTo(...subtract(wall.end, origin));
+      trace(layout.thin, local(pointsOf(wall)));
       continue;
     }
     // Until the server has worked out the corners of a changed wall, it is drawn as a plain band.
@@ -831,12 +909,16 @@ function outlineOf(item: ModelElement, model: BuildingModel, origin: Point): Pat
   }
 }
 
-function ring(points: readonly Point[]): Path2D {
-  const path = new Path2D();
+function trace(path: Path2D, points: readonly Point[]): void {
   for (const [index, point] of points.entries()) {
     if (index) path.lineTo(...point);
     else path.moveTo(...point);
   }
+}
+
+function ring(points: readonly Point[]): Path2D {
+  const path = new Path2D();
+  trace(path, points);
   path.closePath();
   return path;
 }
