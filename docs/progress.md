@@ -7,7 +7,7 @@
 | 3 3D generation | **Done on generated plans**, 24 December 2026. Not yet opened in SketchUp |
 | 4 3D viewer | **Done**, 24 December 2026. Materials moved to Phase 6 |
 | 5 Export | **Done except for the test in SketchUp itself**, 24 December 2026 |
-| 6 Advanced features, including DWG | **In progress.** Stairs and materials are done |
+| 6 Advanced features, including DWG | **In progress.** Stairs, materials and roofs are done |
 
 ## Phase 6: Advanced features
 
@@ -74,6 +74,43 @@ Known limits:
   SketchUp.
 - Doors and windows are openings without leaves or glass, so they have no material.
 - Finding the walls again replaces the plan, and its materials with it. The page asks before.
+
+### Roofs
+
+- **Four forms** over any outline, also with wings, courtyards and odd angles: flat, one slope, gable and hip. A person
+  chooses the form, the pitch, the thickness and the overhang. The pitch can be typed in degrees, as 6:12 or in percent.
+- **Each outer wall** can end in a gable or below a slope. For a building with four sides, one click turns the ridge.
+- **Shown in the plan** with its edge, ridges, hips and valleys, before anything is built. They follow the walls.
+- **Built in 3D** as one closed solid for each part of the building. Outer walls go up to the underside of the roof, with
+  no gap below a gable, and stay one solid each. It can be selected, changed, hidden and given a material in the 3D view,
+  and is in all three exported files.
+- **Nothing is made up.** Without a pitch, a low side or the thickness of a flat roof, the roof is left out, and the plan
+  and the 3D view say why.
+
+| Check | Result |
+|---|---|
+| Unit and integration tests | 1,460 pass: 1,156 processor, 98 Worker, 190 web, 16 shared |
+| Browser tests against all three services and a production build | 37 pass, one of them for roofs from the plan to the 3D view |
+| About 25,000 random outlines, compared with two other ways to work out the height of a slope | All the same, except for one outline that touches itself and is off by fractions of a millimetre. It was refused, not built wrong |
+| 836 roofs of random form on 44 plans and on drawings of them in 18 styles (`uv run python -m evaluation.roofs --plans 44 --first 5000`) | All built and closed, and no two elements overlap. On the plans themselves every height is right. On drawings it differs where a wall or a room was read wrong |
+| 120 roofs on random plans, written as DAE or OBJ and read again | All 2,100 solids closed, and every height right |
+| 4,302 random buildings with up to nine corners at any angle | One roof was refused. That is fixed, and 2,005 more had none. Every fourth was built in 3D: no failure |
+| Five roofs opened in Blender 4.2 | Closed, with the same volume, place and size in all three formats |
+| The evaluations of walls and 3D models, compared with the version before roofs | The same results |
+
+What the tests found:
+
+- Two corners that pass each other at a distance of a hundredth of a millimetre made the search for ridges go round in
+  circles. It noticed that and refused the roof. Both steps now use the same tolerance.
+- A wall that goes on beyond the edge of the roof gave a solid with a wrong volume. The roof is now cut out around it.
+
+Known limits:
+
+- One form and one pitch for the whole building.
+- No dormers, roof windows or chimneys. No openings in a gable above the storey height.
+- Internal walls end at the storey height, also below a roof with a thickness. There is no ceiling.
+- A courtyard cannot be told from a room, so it gets a roof if walls enclose it on all sides.
+- A roof line in the drawing is not read. The edge comes from the walls and the overhang.
 
 ## Phase 5: Export
 

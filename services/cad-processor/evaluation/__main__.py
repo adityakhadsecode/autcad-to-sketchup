@@ -61,7 +61,7 @@ def main() -> None:
     parser = argparse.ArgumentParser()
     parser.add_argument("--plans", type=int, default=50)
     parser.add_argument("--first", type=int, default=1)
-    parser.add_argument("--only")
+    parser.add_argument("--only", choices=STYLES, metavar="STYLE")
     parser.add_argument("--failures", action="store_true", help="list the plans with mistakes")
     options = parser.parse_args()
     names = [name for name in STYLES if options.only in (None, name)]

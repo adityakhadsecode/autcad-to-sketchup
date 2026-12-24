@@ -5,7 +5,7 @@ code builds the geometry.
 
 **Status: Phase 6 of 6 in progress.** You can upload a DXF, see it as an accurate 2D drawing and confirm its unit.
 Walls, doors, windows, columns, stairs and rooms are then found in it, and you can correct them by hand.
-Once you have entered the heights, a 3D model is built. You can look at it and change it in the browser, and
+Once you have entered the heights, a 3D model is built, with a roof if you choose one. You can look at it and change it in the browser, and
 download it as a DAE file for SketchUp, or as GLB or OBJ for other programs. The files were checked with
 several readers, but [not yet in SketchUp itself](docs/sketchup-test.md). See
 [docs/progress.md](docs/progress.md). "Planform", the name in the interface, is a placeholder.
@@ -46,6 +46,7 @@ account as `AI_API_KEY` to `apps/worker/.dev.vars`; see [AI service](docs/api.md
 | `uv run python -m evaluation` in `services/cad-processor` | Measures wall detection on generated plans with known answers |
 | `uv run python -m evaluation.solids` in the same folder | Measures the 3D files built from those plans |
 | `uv run python -m evaluation.stairs` in the same folder | Measures how well stairs and their direction are found |
+| `uv run python -m evaluation.roofs` in the same folder | Measures roofs of random forms on those plans |
 
 ## Layout
 

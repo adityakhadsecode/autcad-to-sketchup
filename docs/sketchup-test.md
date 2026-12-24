@@ -33,6 +33,10 @@ the stair and choose Timber, then export again. Expected: these three and "Inter
 model, with the colours of the 3D view, each on the right elements. Change the colour of Brick in SketchUp: all external
 walls follow.
 
+**Roof.** In the same project, choose Roof › Gable, Pitch 35, Thickness 0.2 and Overhang 0.5, set Floor slab 0.2, and
+export again. Expected: 10.0 × 8.5 × 5.67 m in total, one roof of 20.75 m³ that is a solid component without diagonal
+lines on its slopes, and two outer walls that go up to it in a point, each still one component.
+
 **Please note** the edition and version of SketchUp, the system, and a screenshot of anything unexpected.
 
 A second test with a real plan is worth more than the sample: walls that do not meet exactly are where faces would

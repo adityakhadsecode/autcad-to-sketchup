@@ -165,6 +165,7 @@ kinds of arrow, any angle and five units.
 | Column | Its outline up to its own height or the storey height. Walls stop at its faces |
 | Floor | A slab below the walls, out to their outer faces, for every part of the building that encloses a room. Only if a thickness is given |
 | Stair | One solid for each flight and each landing. Solid down to the floor, or with a sloping underside if a thickness is given |
+| Roof | One for each separate part of the building: flat, one slope, gable or hip. Only if a person chooses one |
 | Furniture | Not built |
 
 Heights are measured from the top of the floor. None has a default: the storey height, door height, window
@@ -180,12 +181,33 @@ stair without a direction, a number of steps or that height is left out, and the
 100 mm or higher than 240 mm are built, but pointed out. Lines that run up to 50 mm into a wall are cut off at its
 face.
 
+**Roofs.** A floor plan says where a roof is, not what it looks like. So a person chooses its form and pitch, and the
+rest follows from the outer walls (`roof.py`, `slopes.py`):
+
+1. *Edge.* The outline of everything that encloses a room, along the outer faces of the walls. Parts narrower than
+   600 mm, such as garden walls or a column that stands out, are left aside, and sides that step by less than 300 mm
+   become one. The overhang is added all around, seen from above.
+2. *Slopes.* The edge shrinks at the same speed on every side. Where two sides meet on the way is a ridge, a hip or a
+   valley (a "straight skeleton"). This works for any outline, also with courtyards and at any angle. A gable is a side
+   that does not move.
+3. *Gables.* The form "gable" makes one of every side whose slope would be a triangle, shortest first and never two
+   next to each other. Each outer wall can be set to a slope or a gable instead. A gable needs corners that point
+   outwards at both ends; if it is not possible, the plan says so and a slope is built.
+4. *Height.* The underside goes through the outer face of the walls at the storey height. The thickness is measured at
+   right angles to the slope. Without one, a pitched roof is solid down to the storey height.
+5. *Walls.* Outer walls go up to the underside of the roof and stay one solid each, so there is no gap below a gable.
+   Internal walls end at the storey height. A wall that is higher than the roof cuts through it, which gives a flat
+   roof its parapet. A wall or column beyond the outer face ends below the overhang.
+
+A roof without a pitch, a direction (one slope) or a thickness (flat) is left out, and the result says so.
+
 ### How a solid is made
 
-1. Each wall is a pile of layers: between two heights it covers one area, less the openings there.
+1. Each wall is a pile of layers: between two heights it covers one area, less the openings there. The top or bottom of
+   a layer can also be the slopes of a roof.
 2. The outlines of all layers are cut into cells whose corners lie on a grid of 0.0001 mm, so that
    neighbours share them exactly. The grid can be [coarser](#details-that-are-too-fine-for-sketchup).
-3. A horizontal or vertical face is wherever a filled cell meets an empty one. No edge can be left open.
+3. A horizontal, sloping or vertical face is wherever a filled cell meets an empty one. No edge can be left open.
 4. Faces in one plane are joined. A point in the middle of a straight edge is dropped only if it is one in
    every face around it, so neighbouring faces still fit.
 5. Each face is divided into triangles.
@@ -289,6 +311,9 @@ What to check in SketchUp itself is in [sketchup-test.md](sketchup-test.md).
 `uv run python -m evaluation.solids` builds models from the generated plans and from drawings of them, reads the
 files again, and compares them with areas that are worked out separately. `--format` chooses `glb`, `dae` or
 `obj`. Results are in [progress.md](progress.md).
+
+`uv run python -m evaluation.roofs` puts a random roof on the same plans and compares its height at thousands of places
+with the distance to the edge, which is worked out separately.
 
 ## In the browser
 

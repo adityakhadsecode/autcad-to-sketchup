@@ -227,7 +227,7 @@ def main() -> None:
     parser = argparse.ArgumentParser()
     parser.add_argument("--plans", type=int, default=20)
     parser.add_argument("--first", type=int, default=1)
-    parser.add_argument("--only")
+    parser.add_argument("--only", choices=("true plan", *STYLES), metavar="STYLE")
     parser.add_argument("--format", choices=list(WRITERS), default="glb")
     parser.add_argument("--failures", action="store_true", help="list the plans with mistakes")
     options = parser.parse_args()

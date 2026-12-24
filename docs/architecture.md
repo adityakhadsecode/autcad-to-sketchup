@@ -204,6 +204,16 @@ defaults: plans that were stored before still open.
 A material is chosen by a person and never guessed from hatches or layer names. There are no textures: their scale and
 direction on a wall would have to be set as well, and SketchUp does that better.
 
+### D24. The form and the pitch of a roof are asked for, its slopes are worked out
+A floor plan does not show a roof, or only its edge. So the model holds what a person decides: form, pitch, overhang,
+thickness, the low side of a single slope, and for each outer wall whether it is a gable (`roof_side`). None of the
+sizes has a default (D12). Ridges, hips and valleys follow from the outer walls (D13), so they move along when a wall is
+moved, and are shown in the plan before anything is built. The roof is not an element of the plan: like a floor it has
+no ID, and the page finds it by its name.
+
+The slopes come from a straight skeleton of our own (`slopes.py`), because gables and corners that are not exact have to
+be part of it. No library was measured against it. It is tested against two other definitions of the same surface.
+
 ## Trust boundaries
 
 1. **Browser → Worker.** Session cookie, Origin check on writes, Zod-validated bodies, ownership check
