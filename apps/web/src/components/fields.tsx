@@ -33,17 +33,19 @@ interface LengthFieldProps {
   /** What it means that there is no value. Without it, the field cannot be cleared. */
   empty?: string;
   allowZero?: boolean;
+  /** The most that is possible. */
+  max?: number;
   hint?: React.ReactNode;
   onChange: (value: number | null) => void;
 }
 
 /** A length in drawing units. Other units can be typed as well, for example "9 in" or "0.23 m". */
-export function LengthField({ label, value, unit, empty, allowZero = false, hint, onChange }: LengthFieldProps) {
+export function LengthField({ label, value, unit, empty, allowZero = false, max = Infinity, hint, onChange }: LengthFieldProps) {
   const id = useId();
   const [draft, setDraft] = useState<string | null>(null);
   const dropped = useRef(false);
   const shown = value === null ? "" : lengthInput(value, unit);
-  const problem = draft === null ? null : problemWith(draft, unit, empty !== undefined, allowZero);
+  const problem = draft === null ? null : problemWith(draft, unit, empty !== undefined, allowZero, max);
 
   const commit = () => {
     if (draft === null || problem) return;
@@ -93,11 +95,66 @@ export function LengthField({ label, value, unit, empty, allowZero = false, hint
   );
 }
 
-function problemWith(text: string, unit: Unit, optional: boolean, allowZero: boolean): string | null {
+function problemWith(text: string, unit: Unit, optional: boolean, allowZero: boolean, max: number): string | null {
   if (!text.trim()) return optional ? null : "Enter a length.";
   const value = parseLength(text, unit);
   if (value === null) return /\d,\d{3}/.test(text) ? "Write it without the comma." : `Enter a length, such as 100 ${unit}.`;
+  if (value > max * (1 + 1e-9)) return `There is only room for ${lengthInput(max, unit)} ${unit}.`;
   return value > 0 || allowZero ? null : "Enter a length above 0.";
+}
+
+/** A whole number that can be unknown, but not made unknown again. */
+export function CountField({ label, value, min, max, empty, hint, onChange }: {
+  label: string;
+  value: number | null;
+  min: number;
+  max: number;
+  empty: string;
+  hint?: React.ReactNode;
+  onChange: (value: number) => void;
+}) {
+  const id = useId();
+  const [draft, setDraft] = useState<string | null>(null);
+  const dropped = useRef(false);
+  const number = Number(draft);
+  const wrong = draft?.trim() && !(Number.isInteger(number) && number >= min && number <= max);
+  const commit = () => {
+    if (!draft?.trim() || wrong) return;
+    setDraft(null);
+    if (number !== value) onChange(number);
+  };
+  return (
+    <Field
+      label={label}
+      htmlFor={id}
+      hint={wrong ? <span role="alert" className="text-danger">{`Enter a number from ${min} to ${max}.`}</span> : hint}
+    >
+      <input
+        id={id}
+        value={draft ?? value ?? ""}
+        placeholder={empty}
+        inputMode="numeric"
+        autoComplete="off"
+        aria-invalid={Boolean(wrong)}
+        onChange={(event) => setDraft(event.target.value)}
+        onFocus={(event) => event.target.select()}
+        onBlur={() => {
+          if (!dropped.current) commit();
+          dropped.current = false;
+          setDraft(null);
+        }}
+        onKeyDown={(event) => {
+          if (event.key === "Enter") commit();
+          if (event.key === "Escape") {
+            event.stopPropagation();
+            dropped.current = true;
+            event.currentTarget.blur();
+          }
+        }}
+        className={`${CONTROL} ${wrong ? "border-danger" : "border-edge"}`}
+      />
+    </Field>
+  );
 }
 
 export function SelectField({ label, hint, className = "", ...props }: {
@@ -150,7 +207,7 @@ export function Choice<T extends string>({ label, labelledBy, value, options, on
           type="button"
           aria-pressed={option.value === value}
           onClick={() => onChange(option.value)}
-          className={`h-7.5 min-w-0 flex-1 truncate px-2 text-sm focus-visible:-outline-offset-2 ${
+          className={`h-7.5 min-w-0 flex-1 truncate px-1 text-sm focus-visible:-outline-offset-2 ${
             option.value === value ? "bg-action text-white" : "text-muted hover:bg-raised hover:text-ink"
           }`}
         >

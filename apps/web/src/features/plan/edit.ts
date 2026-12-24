@@ -30,6 +30,7 @@ import {
   pointAt,
   scaled,
 } from "./lines";
+import { type StairForm, type StairSize, resized, shifted, straightIn, turned, withForm } from "./stairs";
 
 export type Side = "start" | "end";
 export type ModelElement =
@@ -62,6 +63,11 @@ export function elementsOf(model: BuildingModel): ReadonlyMap<string, ModelEleme
 export function findWall(model: BuildingModel, id: string): Wall | null {
   const found = elementsOf(model).get(id);
   return found?.kind === "wall" ? found.element : null;
+}
+
+function findStair(model: BuildingModel, id: string): Stair | null {
+  const found = elementsOf(model).get(id);
+  return found?.kind === "stair" ? found.element : null;
 }
 
 /** One millimetre, in drawing units. Closer points count as the same. */
@@ -135,6 +141,36 @@ export const updateOpenings = (
 
 export const updateColumn = (model: BuildingModel, id: string, change: Partial<Pick<Column, "shape" | "height">>) =>
   patch(model, "columns", new Set([id]), change);
+
+export const updateStair = (model: BuildingModel, id: string, change: Partial<Pick<Stair, "up" | "height">>) =>
+  patch(model, "stairs", new Set([id]), change);
+
+/** Steps up in one flight, counted as lines across it. */
+export function setSteps(model: BuildingModel, id: string, flight: number, risers: number): BuildingModel {
+  const flights = findStair(model, id)?.flights;
+  if (!flights?.[flight]) return model;
+  return patch(model, "stairs", new Set([id]), {
+    flights: flights.map((item, index) => (index === flight ? { ...item, risers } : item)),
+  });
+}
+
+const reshapeStair = (model: BuildingModel, id: string, shape: (stair: Stair) => Partial<Stair> | null) => {
+  const stair = findStair(model, id);
+  const change = stair && shape(stair);
+  return change ? patch(model, "stairs", new Set([id]), change) : model;
+};
+
+/** Another form in the same place. Its lines are no longer those of the drawing. */
+export const setStairForm = (model: BuildingModel, id: string, form: StairForm) =>
+  reshapeStair(model, id, (stair) => {
+    const shape = withForm(stair, form);
+    return shape && { ...shape, step_lines: null };
+  });
+
+export const turnStair = (model: BuildingModel, id: string) => reshapeStair(model, id, turned);
+
+export const resizeStair = (model: BuildingModel, id: string, size: Partial<StairSize>) =>
+  reshapeStair(model, id, (stair) => resized(stair, size));
 
 export const updateRoom = (model: BuildingModel, id: string, change: Partial<Pick<Room, "name" | "anchor">>) =>
   patch(model, "rooms", new Set([id]), change);
@@ -341,7 +377,7 @@ export function moveElement(model: BuildingModel, id: string, by: Point): Buildi
       });
     }
     case "stair":
-      return patch(model, "stairs", new Set([id]), { outline: found.element.outline.map(moved) });
+      return patch(model, "stairs", new Set([id]), shifted(found.element, by));
     case "room":
       return updateRoom(model, id, { anchor: moved(found.element.anchor) });
     default:
@@ -440,9 +476,12 @@ export function addColumn(model: BuildingModel, shape: Column["shape"]): Added {
   return { model: { ...model, columns: [...model.columns, column] }, id };
 }
 
-export function addStair(model: BuildingModel, outline: Point[]): Added {
+/** Adds a straight stair in a rectangle. Its steps and which way is up are not made up. */
+export function addStair(model: BuildingModel, place: Point[]): Added | null {
+  const shape = straightIn(place);
+  if (!shape) return null;
   const id = newId("stair");
-  const stair: Stair = { id, outline, step_lines: null, source: BY_USER };
+  const stair: Stair = { id, ...shape, step_lines: null, up: null, height: null, source: BY_USER };
   return { model: { ...model, stairs: [...model.stairs, stair] }, id };
 }
 

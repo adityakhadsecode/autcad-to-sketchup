@@ -135,7 +135,7 @@ export function buildingModel(walls = 1): BuildingModel {
   return {
     schema_version: "1.0.0",
     unit: "mm",
-    heights: { wall: null, door: null, window_sill: null, window_head: null, opening: null, slab: null },
+    heights: { wall: null, door: null, window_sill: null, window_head: null, opening: null, slab: null, stair: null, stair_slab: null },
     walls: Array.from({ length: walls }, (_, index) => ({
       id: `w${index + 1}`,
       start: [0, index * 1000],

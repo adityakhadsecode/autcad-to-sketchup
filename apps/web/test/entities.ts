@@ -30,6 +30,7 @@ export const polyline = (
     coordinates,
     bulges: options.bulges ?? null,
     width: options.width ?? null,
+    widths: null,
     closed: options.closed ?? false,
     closure: options.closed ? "flag" : "open",
   });

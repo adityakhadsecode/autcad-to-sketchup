@@ -13,9 +13,8 @@ import {
 } from "@planform/shared";
 import { useId, useRef, useState } from "react";
 import { Button } from "@/components/button";
-import { ChoiceField, Field, LengthField, SelectField } from "@/components/fields";
+import { ChoiceField, CountField, Field, LengthField, SelectField } from "@/components/fields";
 import { Icon } from "@/components/icons";
-import { ringArea } from "@/features/drawing/geometry";
 import { Properties, Section } from "@/features/drawing/section";
 import { formatArea, formatLength, formatNumber, plural } from "@/lib/format";
 import {
@@ -27,16 +26,22 @@ import {
   moveElement,
   offsetWalls,
   remove,
+  resizeStair,
+  setStairForm,
+  setSteps,
   setWallLength,
+  turnStair,
   updateColumn,
   updateOpenings,
   updateRoom,
+  updateStair,
   updateWalls,
 } from "./edit";
 import type { EditorState, PlanEditor } from "./editor";
 import { lengthOf } from "./lines";
 import { ELEMENT_NAMES, OPENING_NAMES } from "./names";
 import { isUncertain } from "./review";
+import { type Edge, STAIR_FORMS, type StairForm, endsOf, sizesOf, stepSize } from "./stairs";
 
 interface Props {
   editor: PlanEditor;
@@ -469,30 +474,141 @@ function ColumnFields({ editor, state, unit, column }: FieldProps & { column: Co
         editor={editor}
         unit={unit}
         hint="Along the axes of the drawing. Y goes up in the plan."
-        moves={[
-          { label: "−X", move: (base, by) => moveElement(base, column.id, [-by, 0]) },
-          { label: "+X", move: (base, by) => moveElement(base, column.id, [by, 0]) },
-          { label: "−Y", move: (base, by) => moveElement(base, column.id, [0, -by]) },
-          { label: "+Y", move: (base, by) => moveElement(base, column.id, [0, by]) },
-        ]}
+        moves={axisMoves(column.id)}
       />
     </>
   );
 }
 
-function StairFields({ unit, stair }: FieldProps & { stair: Stair }) {
+/** What the plan can hold for one flight. */
+const MAX_STEPS = 200;
+const FORM_NAMES: Record<StairForm, string> = { straight: "Straight", corner: "L", turn: "U" };
+const EDGE_NAMES: Record<Edge, string> = { left: "Left", right: "Right", top: "Top", bottom: "Bottom" };
+
+function StairFields({ editor, state, unit, stair }: FieldProps & { stair: Stair }) {
+  const { model } = state;
+  const { flights, up } = stair;
+  const shape = sizesOf(stair);
+  const ends = endsOf(stair);
+  const sides = [
+    { value: "first" as const, label: ends ? EDGE_NAMES[ends[0]] : "" },
+    { value: "last" as const, label: ends ? EDGE_NAMES[ends[1]] : "" },
+  ];
+  // The buttons stay in their places when the stair turns.
+  if (ends && ["right", "top"].includes(ends[0])) sides.reverse();
+  const { rise, going } = stepSize(model, stair);
+  const counted = flights.length > 0 && flights.every(({ risers }) => risers !== null);
+  const usual = model.heights.stair;
+  const climb = stair.height ?? usual;
+  // Fields are listed from the bottom to the top.
+  const order = [...flights.keys()];
+  if (up === "backward") order.reverse();
+  const resize = (size: Parameters<typeof resizeStair>[2]) => editor.apply((base) => resizeStair(base, stair.id, size));
   return (
     <>
+      <ChoiceField
+        label="Form"
+        value={shape?.form ?? null}
+        options={STAIR_FORMS.map((value) => ({ value, label: FORM_NAMES[value] }))}
+        onChange={(form) => form !== shape?.form && editor.apply((base) => setStairForm(base, stair.id, form))}
+      />
+      {shape && (
+        <Button size="sm" className="my-1" onClick={() => editor.apply((base) => turnStair(base, stair.id))}>
+          Turn by 90°
+        </Button>
+      )}
+      {!shape && flights.length > 0 && (
+        <p className="mb-1 text-xs text-muted">
+          {plural(flights.length, "flight")}, as in the drawing. Choosing a form replaces them.
+        </p>
+      )}
+      {ends && (
+        <>
+          <ChoiceField
+            label="Goes up from"
+            value={up && (up === "forward" ? "first" : "last")}
+            options={sides}
+            onChange={(end) =>
+              editor.apply((base) => updateStair(base, stair.id, { up: end === "first" ? "forward" : "backward" }))
+            }
+          />
+          <p className="text-xs text-muted">
+            {up ? "As seen in the plan, where the arrow points up." : "Not known yet. Look for UP or an arrow in the drawing."}
+          </p>
+        </>
+      )}
+      {order.map((index, place) => (
+        <CountField
+          key={index}
+          label={stepsLabel(place, order.length, up !== null)}
+          value={flights[index]!.risers}
+          min={2}
+          max={MAX_STEPS}
+          empty="Not counted"
+          hint={place === 0 ? "Lines across the flight, with the first and the last one." : undefined}
+          onChange={(risers) => editor.apply((base) => setSteps(base, stair.id, index, risers))}
+        />
+      ))}
+      <LengthField
+        label="Climbs"
+        unit={unit}
+        value={stair.height}
+        empty={usual === null ? "Not in the drawing" : `As set (${formatNumber(usual, 3)})`}
+        hint={climb === null ? "Set it for all stairs under Heights, or here for this one." : undefined}
+        onChange={(height) => editor.apply((base) => updateStair(base, stair.id, { height }))}
+      />
       <Properties
         entries={[
-          ["Area", formatArea(ringArea(stair.outline), unit)],
-          ["Step lines", stair.step_lines],
+          ["Step height", rise === null ? "Not known yet" : formatLength(rise, unit)],
+          ["Step depth", going !== null ? formatLength(going, unit) : counted ? "Differs" : "Not known yet"],
         ]}
       />
-      <p className="mt-1.5 text-sm text-muted">Only the place of the stair is recorded. Steps are not modelled yet.</p>
+      {shape && (
+        <div className="mt-2 border-t border-line pt-2">
+          {shape.form === "straight" && (
+            <LengthField label="Length" unit={unit} value={shape.size.length} onChange={(length) => length && resize({ length })} />
+          )}
+          <LengthField
+            label={shape.form === "straight" ? "Width" : "Flight width"}
+            unit={unit}
+            value={shape.size.width}
+            max={shape.most.width}
+            onChange={(width) => width && resize({ width })}
+          />
+          {shape.form === "turn" && (
+            <LengthField
+              label="Landing depth"
+              unit={unit}
+              value={shape.size.landing}
+              max={shape.most.landing}
+              onChange={(landing) => landing && resize({ landing })}
+            />
+          )}
+        </div>
+      )}
+      <MoveFields
+        editor={editor}
+        unit={unit}
+        hint="Along the axes of the drawing. Y goes up in the plan."
+        moves={axisMoves(stair.id)}
+      />
     </>
   );
 }
+
+function stepsLabel(place: number, count: number, sorted: boolean): string {
+  if (count === 1) return "Steps";
+  if (sorted && count === 2) return place ? "Steps, upper" : "Steps, lower";
+  return `Steps, flight ${place + 1}`;
+}
+
+/** Buttons that move an element along the axes of the drawing. */
+const axisMoves = (id: string) => [
+  { label: "−X", move: (base: BuildingModel, by: number) => moveElement(base, id, [-by, 0]) },
+  { label: "+X", move: (base: BuildingModel, by: number) => moveElement(base, id, [by, 0]) },
+  { label: "−Y", move: (base: BuildingModel, by: number) => moveElement(base, id, [0, -by]) },
+  { label: "+Y", move: (base: BuildingModel, by: number) => moveElement(base, id, [0, by]) },
+];
 
 function RoomFields({ editor, state, unit, room }: FieldProps & { room: Room }) {
   const id = useId();

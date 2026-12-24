@@ -25,7 +25,7 @@ const FIELDS: HeightField[] = [
 
 /** Heights for the whole storey. Nothing is filled in, because a plan does not show them. */
 export function HeightsPanel({ editor, state, unit }: { editor: PlanEditor; state: EditorState; unit: Unit }) {
-  const { heights, openings } = state.model;
+  const { heights, openings, stairs } = state.model;
   const { window_sill: sill, window_head: head } = heights;
   const change = (values: Partial<Heights>) => editor.apply((model) => setHeights(model, values));
   // Most plans have no passages. Their field appears with the first one.
@@ -56,6 +56,30 @@ export function HeightsPanel({ editor, state, unit }: { editor: PlanEditor; stat
         <p role="alert" className="mt-1 text-sm text-danger">
           The tops of the windows must be above their sills.
         </p>
+      )}
+      {(stairs.length > 0 || heights.stair !== null) && (
+        <div className="mt-2 border-t border-line pt-2">
+          <LengthField
+            label="Stairs climb"
+            unit={unit}
+            value={heights.stair}
+            empty="Not set"
+            hint={
+              heights.stair === null && stairs.some(({ height }) => height === null)
+                ? "From this floor to the next one. Stairs are left out of the 3D model without it."
+                : "From this floor to the next one."
+            }
+            onChange={(stair) => change({ stair })}
+          />
+          <LengthField
+            label="Stair slab"
+            unit={unit}
+            value={heights.stair_slab}
+            empty="Solid"
+            hint="Thickness, optional. Without it, stairs are solid down to the floor."
+            onChange={(stair_slab) => change({ stair_slab })}
+          />
+        </div>
       )}
       <div className="mt-2 border-t border-line pt-2">
         <LengthField

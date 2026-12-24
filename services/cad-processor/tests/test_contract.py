@@ -17,6 +17,7 @@ from app.schemas.model import DetectionOptions, Heights
 from tests.conftest import REPO, SAMPLES
 from tests.test_building import column, with_heights
 from tests.test_plan import house, model, opening, wall
+from tests.test_stairs import flight, stair
 
 SHARED = REPO / "packages" / "shared"
 
@@ -96,9 +97,19 @@ def test_the_web_app_is_tested_with_a_current_file(tmp_path):
         opening("door", "inner", 1000, 900),
         opening("window", "o0", 1500, 1200, "window"),
     ]
-    building = build(
-        with_heights(model(house((x, y)), openings, [column("post", x + 1500, y + 2000)]), slab=200)
+    plan = with_heights(
+        model(house((x, y)), openings, [column("post", x + 1500, y + 2000)]),
+        slab=200,
+        stair=2800,
+        stair_slab=150,
     )
+    flights = [
+        flight((x + 2200, y + 500), (x + 2200, y + 2180), width=800, risers=8),
+        flight((x + 600, y + 2180), (x + 600, y + 500), width=800, risers=8),
+    ]
+    landing = [(200, 2180), (2600, 2180), (2600, 3000), (200, 3000)]
+    plan.stairs.append(stair(flights, [[(x + a, y + b) for a, b in landing]], name="up"))
+    building = build(plan)
     fixture = REPO / "apps" / "web" / "test" / "files" / "house.glb"
     write_glb(building, tmp_path / "house.glb")
     if os.environ.get("UPDATE_FIXTURES"):

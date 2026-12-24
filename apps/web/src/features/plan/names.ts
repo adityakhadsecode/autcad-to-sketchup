@@ -52,6 +52,6 @@ export const TOOL_INFO: Record<Tool, { label: string; key: string; hint: string 
   window: { label: "Window", key: "N", hint: "Click the wall where the middle of the window is." },
   opening: { label: "Passage", key: "O", hint: "Click the wall where the middle of the passage is." },
   column: { label: "Column", key: "C", hint: "Drag from one corner to the other, or from the centre outwards." },
-  stair: { label: "Stair", key: "S", hint: "Drag from one corner of the stair to the other." },
+  stair: { label: "Stair", key: "S", hint: "Drag from one corner of the stair to the other. Then set its form and steps." },
   room: { label: "Room", key: "R", hint: "Click inside a room to give it a name." },
 };

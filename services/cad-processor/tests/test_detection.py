@@ -360,7 +360,7 @@ def test_an_arrow_alone_is_only_a_suggestion(tmp_path):
 def test_the_stair_of_the_sample_house():
     drawing = parse_drawing(SAMPLES / "house.dxf")
     result = detect(drawing, m.DetectionOptions(unit="m"))
-    assert result.resolution.issues == []
+    assert (result.resolution.issues, result.report.issues) == ([], [])
     (stair,) = result.model.stairs
     assert [flight.risers for flight in stair.flights] == [8, 8]
     assert stair.flights[0].start == pytest.approx((5.1, 4.2))

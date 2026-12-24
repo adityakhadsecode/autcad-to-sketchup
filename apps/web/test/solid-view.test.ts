@@ -114,12 +114,24 @@ describe("reading the 3D file", () => {
       ["inner", "internal_wall", "Internal wall 1"],
       ["post", "column", "Column 1"],
       ["Floor 1", "slab", "Floor 1"],
+      ["up", "stair", "Stair 1"],
     ]);
     expectBox(box, at(-150, -150, -200), at(5150, 4150, 3000));
     const edges = Object.fromEntries(parts.map((part) => [part.key, part.edges.getAttribute("position").count / 2]));
     // Without the edges between triangles: 12 of a box, 12 more around a window, 24 of a wall with a door.
     expect(edges).toMatchObject({ o0: 24, inner: 24, post: 12, "Floor 1": 12 });
-    expect(parts.at(-1)?.color).toBe("#96928c");
+    expect(parts.find(({ kind }) => kind === "slab")?.color).toBe("#96928c");
+  });
+
+  it("shows the flights and landings of a stair as one element", async () => {
+    const { parts } = await readSolid(file());
+    const stair = parts.find(({ kind }) => kind === "stair")!;
+    // Two flights of 8 steps, 175 mm each. The last step up is the next floor itself.
+    expectBox(stair.box, at(200, 500, 0), at(2600, 3000, 2625));
+    const points = stair.geometry.getAttribute("position");
+    const place = Array.from({ length: points.count }, (_, index) => points.getX(index) + stair.position.x);
+    expect(Math.min(...place)).toBeCloseTo(stair.box.min[0], 5);
+    expect(Math.max(...place)).toBeCloseTo(stair.box.max[0], 5);
   });
 
   it("finds the doors and windows as they were cut", async () => {

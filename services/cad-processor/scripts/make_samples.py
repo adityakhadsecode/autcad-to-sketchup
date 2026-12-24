@@ -265,12 +265,12 @@ HOUSE_WALLS = [
     (3380, 3120, 120, 4140),
     (5600, 3120, 120, 4140),
 ]
-# (hinge x, hinge y, start angle of the swing, width, opening rectangle)
+# (hinge x, hinge y, start angle of the swing, end of the open leaf, opening rectangle)
 HOUSE_DOORS = [
-    (1400, 240, 0, 1000, (1400, 0, 1000, 240)),
-    (4100, 3000, 270, 900, (4100, 3000, 900, 120)),
-    (3380, 3250, 90, 800, (3380, 3250, 120, 800)),
-    (5720, 3250, 0, 800, (5600, 3250, 120, 800)),
+    (1400, 240, 0, (1400, 1240), (1400, 0, 1000, 240)),
+    (4100, 3000, 270, (4100, 2100), (4100, 3000, 900, 120)),
+    (3380, 3250, 90, (2580, 3250), (3380, 3250, 120, 800)),
+    (5720, 3250, 0, (6520, 3250), (5600, 3250, 120, 800)),
 ]
 HOUSE_WINDOWS = [
     (3600, 0, 1600, 240),
@@ -308,12 +308,10 @@ def house() -> Drawing:
         for ring in rings(polygon):
             points = [m(*point) for point in ring]
             msp.add_lwpolyline(points, close=True, dxfattribs={"layer": "A-WALL"})
-    for x, y, angle, width, _ in HOUSE_DOORS:
-        door = {"layer": "A-DOOR"}
-        msp.add_arc(m(x, y), width / 1000, angle, angle + 90, dxfattribs=door)
-        across = angle in (0, 180)
-        end = (x, y + width) if across else (x, y + width if angle < 180 else y - width)
-        line((x, y), end, "A-DOOR")
+    for x, y, angle, leaf, _ in HOUSE_DOORS:
+        radius = (abs(leaf[0] - x) + abs(leaf[1] - y)) / 1000
+        msp.add_arc(m(x, y), radius, angle, angle + 90, dxfattribs={"layer": "A-DOOR"})
+        line((x, y), leaf, "A-DOOR")
     for x, y, width, depth in HOUSE_WINDOWS:
         corners = [m(x, y), m(x + width, y), m(x + width, y + depth), m(x, y + depth)]
         msp.add_lwpolyline(corners, close=True, dxfattribs={"layer": "A-GLAZ"})

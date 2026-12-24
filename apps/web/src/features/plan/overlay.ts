@@ -1,5 +1,5 @@
 /** Draws the building model over the drawing and turns pointer input into changes. */
-import type { BuildingModel, Opening, Point, Polygon, Wall } from "@planform/shared";
+import type { BuildingModel, Opening, Point, Polygon, Stair, Wall } from "@planform/shared";
 import { CANVAS_COLOR } from "@/features/drawing/colors";
 import { distance, distanceToSegment, insideLoops } from "@/features/drawing/geometry";
 import type { CanvasOverlay, Frame, Pointer } from "@/features/drawing/renderer";
@@ -38,6 +38,7 @@ import {
 } from "./lines";
 import { isUncertain } from "./review";
 import { type Snap, rounded, snap } from "./snap";
+import { stepLines, walkingLine } from "./stairs";
 
 export const PLAN_COLORS = {
   external: "#e3e7ea",
@@ -382,8 +383,13 @@ export class PlanOverlay implements CanvasOverlay {
       context.fillStyle = context.strokeStyle = PLAN_COLORS.stair;
       context.globalAlpha = 0.18;
       context.fill(layout.stairs);
+      context.globalAlpha = 0.6;
+      context.lineWidth = pixel;
+      context.stroke(layout.steps);
       context.globalAlpha = 1;
+      context.lineWidth = 1.5 * pixel;
       context.stroke(layout.stairs);
+      for (const stair of model.stairs) this.drawWay(frame, stair, pixel);
 
       context.strokeStyle = WARN;
       context.lineWidth = 1.5 * pixel;
@@ -400,6 +406,34 @@ export class PlanOverlay implements CanvasOverlay {
     this.drawRoomLabels(frame);
     if (selection.size === 1 && tool === "select") this.drawHandles(frame);
     if (tool !== "select") this.drawTool(frame, pixel);
+  }
+
+  /** The way up: from a dot to an arrow. Dashed and without either while the direction is not known. */
+  private drawWay({ context, origin }: Frame, stair: Stair, pixel: number): void {
+    const way = walkingLine(stair).map((point) => subtract(point, origin));
+    if (stair.up === "backward") way.reverse();
+    const [first, last, before] = [way[0], way.at(-1), way.at(-2)];
+    if (!first || !last || !before) return;
+    const color = stair.up ? PLAN_COLORS.stair : WARN;
+    context.strokeStyle = context.fillStyle = color;
+    context.lineWidth = 1.5 * pixel;
+    context.beginPath();
+    for (const [index, point] of way.entries()) {
+      if (index) context.lineTo(...point);
+      else context.moveTo(...point);
+    }
+    if (!stair.up) context.setLineDash([5 * pixel, 4 * pixel]);
+    context.stroke();
+    context.setLineDash([]);
+    if (!stair.up) return;
+    context.beginPath();
+    context.arc(...first, 3 * pixel, 0, 2 * Math.PI);
+    context.fill();
+    // On a small screen the arrow stays shorter than the last flight.
+    const size = Math.min(10 * pixel, distance(before, last) / 2);
+    const back = scaled(direction({ start: last, end: before }), size);
+    const side = scaled(leftOf(back), 0.4);
+    context.fill(ring([last, add(add(last, back), side), subtract(add(last, back), side)]));
   }
 
   private drawOpening({ context, origin }: Frame, opening: Opening, pixel: number, ghost = false): void {
@@ -658,6 +692,7 @@ interface Layout {
   thin: Path2D;
   columns: Path2D;
   stairs: Path2D;
+  steps: Path2D;
   /** Outlines of what is not certain. Walls are tinted instead, because dashes would run across their doors. */
   uncertain: Path2D;
   uncertainWalls: Path2D;
@@ -672,6 +707,7 @@ function buildLayout({ model, resolution, resolvedModel }: EditorState, origin: 
     thin: new Path2D(),
     columns: new Path2D(),
     stairs: new Path2D(),
+    steps: new Path2D(),
     uncertain: new Path2D(),
     uncertainWalls: new Path2D(),
   };
@@ -700,7 +736,14 @@ function buildLayout({ model, resolution, resolvedModel }: EditorState, origin: 
     if (isUncertain({ kind: "wall", element: wall })) layout.uncertainWalls.addPath(path);
   }
   for (const { shape } of model.columns) layout.columns.addPath(columnPath(shape, origin));
-  for (const { outline } of model.stairs) layout.stairs.addPath(ring(local(outline)));
+  for (const { outline, flights, landings } of model.stairs) {
+    layout.stairs.addPath(ring(local(outline)));
+    for (const [start, end] of flights.flatMap(stepLines)) {
+      layout.steps.moveTo(...subtract(start, origin));
+      layout.steps.lineTo(...subtract(end, origin));
+    }
+    for (const landing of landings) layout.steps.addPath(ring(local(landing)));
+  }
 
   for (const item of elementsOf(model).values()) {
     if (!isUncertain(item)) continue;

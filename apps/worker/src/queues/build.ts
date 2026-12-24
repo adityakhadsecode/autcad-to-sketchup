@@ -27,6 +27,7 @@ function describe({ groups, openings }: SolidSummary): string {
     count(openings, "opening"),
     count(total("column"), "column"),
     count(total("slab"), "floor"),
+    count(total("stair"), "stair"),
   ];
   return `Built ${parts.join(", ")}.`;
 }

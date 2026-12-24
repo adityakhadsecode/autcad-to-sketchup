@@ -9,10 +9,11 @@ import {
   Vector3,
 } from "three";
 import { GLTFLoader } from "three/addons/loaders/GLTFLoader.js";
+import { mergeGeometries } from "three/addons/utils/BufferGeometryUtils.js";
 import type { Box } from "./camera";
 import type { Vec3 } from "./place";
 
-/** One wall, column or floor. */
+/** One wall, column, floor or stair. */
 export interface Part {
   /** The ID of the element in the plan. A floor is not in the plan and goes by its name. */
   key: string;
@@ -68,7 +69,7 @@ function prism({ corners, bottom, top }: NonNullable<SolidExtras["openings"]>[nu
 export async function readSolid(file: ArrayBuffer): Promise<SolidModel> {
   const { scene } = await new GLTFLoader().parseAsync(file, "");
   scene.updateMatrixWorld(true);
-  const parts: Part[] = [];
+  const parts = new Map<string, Part>();
   scene.traverse((object) => {
     if (!(object instanceof Mesh)) return;
     const extras = solidExtrasSchema.parse(object.userData);
@@ -77,10 +78,17 @@ export async function readSolid(file: ArrayBuffer): Promise<SolidModel> {
     const position = new Vector3().setFromMatrixPosition(object.matrixWorld);
     // Loading replaces the spaces in names.
     const name = object.name.replaceAll("_", " ");
-    parts.push({
-      key: extras.id ?? name,
+    const key = extras.id ?? name;
+    const before = parts.get(key);
+    if (before) {
+      // The flights and landings of a stair are separate solids in the file, but one element here.
+      join(before, geometry, position);
+      return;
+    }
+    parts.set(key, {
+      key,
       kind: extras.kind,
-      name,
+      name: extras.part_of ?? name,
       color: `#${object.material.color.getHexString()}`,
       geometry,
       edges: new EdgesGeometry(geometry),
@@ -98,8 +106,20 @@ export async function readSolid(file: ArrayBuffer): Promise<SolidModel> {
       }),
     });
   });
-  if (!parts.length) throw new Error("The file has no objects");
-  return { parts, box: around(parts.map(({ box }) => box))! };
+  if (!parts.size) throw new Error("The file has no objects");
+  const all = [...parts.values()];
+  return { parts: all, box: around(all.map(({ box }) => box))! };
+}
+
+function join(part: Part, geometry: BufferGeometry, position: Vector3): void {
+  const { x, y, z } = position.clone().sub(part.position);
+  const moved = geometry.clone().translate(x, y, z);
+  const joined = mergeGeometries([part.geometry, moved]);
+  const edges = mergeGeometries([part.edges, new EdgesGeometry(moved)]);
+  if (!joined || !edges) throw new Error("The parts of an element do not match");
+  part.geometry = joined;
+  part.edges = edges;
+  part.box = boxOf(joined, part.position);
 }
 
 /** The smallest box around others, or null when there are none. */

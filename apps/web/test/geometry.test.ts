@@ -82,6 +82,7 @@ describe("measurements", () => {
       coordinates: [...square, [0, 0]],
       bulges: null,
       width: null,
+      widths: null,
       closed: true,
       closure: "coincident",
     });
