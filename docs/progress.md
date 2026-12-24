@@ -6,8 +6,58 @@
 | 2 Architectural detection | **Done on generated plans**, 24 December 2026. Not yet measured on real ones |
 | 3 3D generation | **Done on generated plans**, 24 December 2026. Not yet opened in SketchUp |
 | 4 3D viewer | **Done**, 24 December 2026. Materials moved to Phase 6 |
-| 5 Export | Not started |
+| 5 Export | **Done except for the test in SketchUp itself**, 24 December 2026 |
 | 6 Advanced features, including DWG | Not started |
+
+## Phase 5: Export
+
+### What works
+
+- **DAE** for SketchUp, **GLB** for viewers and Blender, **OBJ** with its colours for other programs. All three
+  are in metres, upright, with a separate named object for each wall, column and floor and a colour for each kind.
+- **Export page**, opened from the plan or the 3D view. It says which file is for which program, how to import it
+  into SketchUp, and what the model leaves out. It warns when the files are older than the plan, and makes them
+  again.
+- **Always the same plan**: the formats are made together and replaced together.
+- **No details that are too fine for SketchUp.** Walls that miss each other by a hair would lose faces on import.
+  Such solids are now rounded a little more.
+- Models from before Phase 5 stay available as GLB. "Create again" adds the other formats.
+
+### How it was verified
+
+| Check | Result |
+|---|---|
+| Unit and integration tests | 1,105 pass: 858 processor, 97 Worker, 135 web, 15 shared |
+| Browser tests against all three services and a production build | 33 pass, 4 of them for the export. They download every format and look inside |
+| DAE files against the official COLLADA 1.4.1 schema, which SketchUp also uses | Valid, also for 50 inaccurate drawings |
+| The accuracy test of Phase 3 on 39 plans in 19 forms, with the files read again | 741 of 741 built. The three formats have the same accuracy |
+| The sample opened in Blender 4.2 and in Three.js | 14 objects with the same volume, place and size in all formats. Colours as on the screen, except DAE in Blender, see below |
+| 600 random buildings with inaccurate corners | Three still have details that are too fine for SketchUp. Before, it was about two in three |
+| 400 more random buildings | All built |
+| A model with 1,012 walls and 1,012 openings | 4.2 s to build, 0.9 s to write. DAE 2.3 MB, GLB 0.8 MB, OBJ 0.3 MB |
+
+### What the tests found
+
+- The first DAE file was valid, but Blender showed nothing. It only finds components that were defined before
+  they are used, and it loses the position of a group. Both are avoided now.
+- SketchUp's own documentation answers the question about editions: **SketchUp Free imports none of the three
+  formats**, and no edition imports OBJ without an extension. See [Geometry](geometry.md#sketchup-editions).
+
+### Not verified
+
+- **No file has been opened in SketchUp**, because it does not run here. Everything about SketchUp comes from its
+  documentation and forum. [The test](sketchup-test.md) takes a person with SketchUp about ten minutes.
+- Rhino and 3ds Max, which the page names for OBJ.
+
+### Known limits
+
+- SketchUp does not take over the names of elements from DAE files. The elements stay separate, and the kinds
+  have different colours.
+- Blender 4.2 shows DAE files without colours. The file is built like SketchUp's own, so this was left as it is:
+  GLB is the better file for Blender.
+- In inaccurate drawings, about 3 % of the faces have a point up to 0.8 mm off their plane. SketchUp may show a
+  line across such a face.
+- Colours only tell the kinds apart. Real materials are part of Phase 6.
 
 ## Phase 4: 3D viewer
 
@@ -243,4 +293,5 @@ predict the result on a student's drawing.
 4. The product name.
 5. AI service: a DeepSeek key for a first live test, or another provider. Without one, unclear layer names are
    left to the user.
-6. Which SketchUp editions have to be supported (desktop, Go, Free), and who can test an import there.
+6. Who can [test an import](sketchup-test.md) in SketchUp, and whether students with SketchUp Free have to be
+   supported. That needs SketchUp files, which can only be written by a separate service on Windows or macOS.

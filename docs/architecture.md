@@ -20,7 +20,7 @@ export must be traceable to a DXF entity or to a value a person typed.
                                                                         │  HMAC-signed HTTPS, streamed body
                                                                         ▼
                                                      services/cad-processor (Python container)
-                                                       stateless: bytes in → checked JSON or GLB out
+                                                       stateless: bytes in → checked JSON or 3D files out
 
  The queue consumer also asks the AI service about unclear layer and block names, if a key is set.
 ```
@@ -40,9 +40,9 @@ export must be traceable to a DXF entity or to a value a person typed.
 | 2 CAD parsing | Processor | `DrawingIR` JSON | 1 |
 | 3 Interpretation | Processor rules first, then Worker → AI for names that are left | `BuildingModel` JSON | 2 |
 | 4 Human correction | Web, saved through Worker, checked by the processor | edited `BuildingModel` | 2 |
-| 5 Geometry engine | Processor | one closed solid per element, as GLB in R2 | 3 |
+| 5 Geometry engine | Processor | one closed solid per element | 3 |
 | 6 3D editor | Web | parameter edits → stage 5 again | 4 |
-| 7 Export | Processor | DAE and OBJ too, checked in SketchUp | 5 |
+| 7 Export | Processor | GLB, DAE and OBJ, made together with stage 5 and kept in R2 | 3, 5 |
 
 Each stage reads one document and writes another, so each can be tested on its own with fixture files.
 
@@ -167,7 +167,7 @@ change. Until the new model is there, the last one stays on screen, marked as ou
 plan prevents a new one. The first model is always asked for. Only the last model of a drawing is kept.
 
 ### D20. The 3D view is plain Three.js and changes nothing by itself
-The view shows the GLB file that is also downloaded, so what is on screen is what SketchUp gets. It never
+The view shows the GLB file that is also downloaded, and all formats are made from the same solids. It never
 calculates geometry: every edit goes into the plan, and the processor builds the result. Selection, undo,
 saving and the property panel are the same ones as in the plan view.
 
@@ -175,6 +175,17 @@ React Three Fiber was planned, but not used. The scene comes from a file and has
 describe, and the editor's state already lives outside of React. A class that draws only when something has
 changed (`apps/web/src/features/solid/viewer.ts`) is smaller, uses no power while nothing happens, and works
 like the renderer of the 2D view. Three.js is loaded when the 3D view is opened for the first time.
+
+### D21. All export formats are made together and stored as one file
+Every build writes GLB, DAE and OBJ, one after another, into one file. The summary holds the length of each,
+and the Worker reads the part that is asked for. So all formats show the same plan as the screen, a model is
+replaced in one step, and there is no second kind of job. Writing the files takes about a fifth of the
+time that building the solids does.
+
+DAE is the format for SketchUp, because more editions import it than GLB, and because its import joins
+triangles in one plane to one face. The plan was to write whole faces instead of triangles. COLLADA can do
+that, but several programs leave out faces with holes, which is every wall with a window. SketchUp's own files
+would be best, but its library for writing them does not exist for Linux.
 
 ## Trust boundaries
 

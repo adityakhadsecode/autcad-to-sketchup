@@ -56,8 +56,8 @@ Materials are part of Phase 6.
 ## Phase 5: Export
 
 DAE and OBJ beside the GLB of Phase 3, with units, axis (Z-up for SketchUp) and names verified by
-re-import. Faces as whole polygons where the format allows it, so that walls arrive without triangle edges.
-**Needs a person with SketchUp** to run the final import check.
+re-import, and a page to choose the right one. DAE holds triangles, which SketchUp joins to whole faces (D21).
+**Needs a person with SketchUp** to run the [final import check](sketchup-test.md).
 
 ## Phase 6: Advanced
 
@@ -71,7 +71,7 @@ DWG, stairs, roofs, furniture, materials, AI-assisted editing.
 | Units missing or wrong in the file | Model at the wrong scale | D7: flag it and ask |
 | AutoCAD Architecture objects (`AEC_*`) are proprietary and carry no readable geometry | Walls silently missing | Detected and reported with instructions to use `EXPORTTOAUTOCAD` |
 | **ODA File Converter licensing.** ODA's free tools appear restricted to non-commercial use, with SaaS use on a paid membership tier | Blocks Phase 6 DWG as specified | Confirm with ODA before building on it. Users can save as DXF meanwhile |
-| **SketchUp edition support.** Desktop SketchUp imports DAE and GLB. Not confirmed for SketchUp Free or Go in the browser, which students may use | Blocks some target users | Test on each edition before Phase 5; GLB may be the better default |
+| **SketchUp Free cannot import any of our files.** It only opens SketchUp files and pictures | Blocks students without a licence | The export page says so. SketchUp files (SKP) can only be written on Windows or macOS, so they would need a service of their own. To be decided |
 | Client drawings sent to a third-party AI provider | Confidentiality | Only names and counts are sent, the upload page says so, and the provider can be changed or left out |
 | Worker memory limit (128 MB) | Large files crash the API | Files and IR are streamed, never buffered |
 | Very large IR in the browser | Slow preview | Entity limit, batched paths, spatial index for picking |

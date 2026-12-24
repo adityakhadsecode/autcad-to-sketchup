@@ -26,7 +26,7 @@ Base path `/api`, same origin as the web app. All bodies are JSON except the upl
 | `GET /projects/:id/model` | The plan: building model, resolution, detection report, open questions | 200 |
 | `PUT /projects/:id/model` `{revision, model}` | Saves an edited building model. Answers with the new revision and resolution | 200 |
 | `POST /projects/:id/solid` | Builds the 3D model from the saved plan | 202 |
-| `GET /projects/:id/solid` | The last 3D model as a GLB file, see [The file](geometry.md#the-file) | 200, 304 |
+| `GET /projects/:id/solid` | The last 3D model, see [The files](geometry.md#the-files). `?format=` is `glb` (default), `dae` or `obj`; `&download` adds a file name | 200, 304 |
 
 **Session.** Every endpoint under `/projects` needs the `planform_session` cookie (HttpOnly,
 SameSite=Lax). Without it the answer is 401 `unauthenticated`; the client then calls `POST /session`
@@ -53,8 +53,8 @@ that of the drawing.
 
 **Building a 3D model.** The job is in `build`, not in `job`, because it leaves the drawing and the plan as
 they are. Only one job runs per drawing; another request answers 409. `solid` describes the last finished
-model: its size, the number and volume of each kind of element, what was left out, and the `revision` of the
-plan that it shows. It is out of date when `model.revision` is a different one. A failed build leaves the last model in
+model: its size, the number and volume of each kind of element, what was left out, the formats with their
+sizes, and the `revision` of the plan that it shows. It is out of date when `model.revision` is a different one. A failed build leaves the last model in
 place. The reasons to refuse a plan are `model_incomplete` (heights are missing, or the plan has errors),
 `too_complex` and `geometry_failed`; repeating the request does not help until the plan has changed.
 
@@ -78,7 +78,7 @@ in `app/security.py`.
 | `POST /v1/parse` | DXF bytes in, `DrawingIR` JSON out. Its hash is in `X-Content-SHA256`, a digest in `X-Summary` (base64url JSON) |
 | `POST /v1/detect` | `DetectionOptions` JSON directly followed by a `DrawingIR` in, `DetectionResult` out |
 | `POST /v1/resolve` | `BuildingModel` in, its `Resolution` out |
-| `POST /v1/build` | `BuildingModel` in, GLB out. Its hash is in `X-Content-SHA256`, a `SolidSummary` in `X-Summary` |
+| `POST /v1/build` | `BuildingModel` in, all formats out, one after another. The hash of all is in `X-Content-SHA256`, a `SolidSummary` in `X-Summary` |
 
 Signed headers: `X-Timestamp` (Unix seconds, at most 300 s off), `X-Content-SHA256` (hex digest of the
 document in the body) and `X-Signature`, the hex HMAC-SHA256 of

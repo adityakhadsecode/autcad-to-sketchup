@@ -130,7 +130,7 @@ fewer tricks than people do, so real drawings will score lower.
 ## 3D models
 
 `app/geometry/building.py` turns a corrected plan into solids, `solid.py` builds each of them, and
-`app/exporters/glb.py` writes the file. The same plan always gives the same solids.
+`app/exporters` writes the files. The same plan always gives the same solids.
 
 ### What is built
 
@@ -154,7 +154,7 @@ on, and the corners are worked out again. A wall that is left alone at a corner 
 
 1. Each wall is a pile of layers: between two heights it covers one area, less the openings there.
 2. The outlines of all layers are cut into cells whose corners lie on a grid of 0.0001 mm, so that
-   neighbours share them exactly.
+   neighbours share them exactly. The grid can be [coarser](#details-that-are-too-fine-for-sketchup).
 3. A horizontal or vertical face is wherever a filled cell meets an empty one. No edge can be left open.
 4. Faces in one plane are joined. A point in the middle of a straight edge is dropped only if it is one in
    every face around it, so neighbouring faces still fit.
@@ -170,8 +170,8 @@ Lines that should coincide are often a hair apart. Three rules keep that from sp
 
 - When an operation on areas fails or gives an outline that crosses itself, it is repeated on the grid
   (`overlay.py`).
-- Dropping points may move an edge by 0.0004 mm at most. A face that would turn over or cross itself by that
-  keeps all its points.
+- Dropping points may move an edge by four grid steps at most, which is 0.0004 mm. A face that would turn over
+  or cross itself by that keeps all its points.
 - Parts of a wall that are nowhere 1 mm thick, or shorter than 2 mm, are leftovers of rounding and are not
   built.
 
@@ -179,9 +179,32 @@ Two walls that lie on top of each other are pointed out in the plan, but do not 
 given to one of them. What is left of the other may then touch itself along an edge, which some programs
 report although the surface is closed.
 
-### The file
+### Details that are too fine for SketchUp
 
-Binary glTF in metres with Y up, as the format requires. North in the drawing points to −Z.
+SketchUp takes points that are closer than 0.001 inch (0.0254 mm) for one and leaves out faces that are
+thinner. Such faces appear where walls that should meet are a hair apart, and leaving them out makes a hole.
+
+So a solid with an edge or triangle below 0.03 mm is built again on a coarser grid: 0.01, 0.05, 0.1 and 0.2 mm,
+until one has none. The coarsest can move an edge by 0.8 mm, so that much can be missing or double between two
+elements. Each result has to pass the same checks. If no grid helps, the best result is kept and the summary
+says so. Drawings whose walls meet exactly are never affected.
+
+A point that was moved can be slightly off the plane of its face. SketchUp may then show a line across that
+face, but no hole.
+
+### The files
+
+All three formats are made from the same solids and hold the same names, colours and position, in metres.
+
+| | GLB | DAE | OBJ |
+|---|---|---|---|
+| For | The 3D view, viewers, Blender, SketchUp Pro and Studio from 2025 | SketchUp Go, Pro and Studio | Rhino, 3ds Max and others. SketchUp cannot import it |
+| Up | Y, north is −Z | Z, as in the drawing | Y, north is −Z |
+| Structure | Building, kinds, elements | The same, as components | One object for each element |
+| Faces | Triangles | Triangles | Whole faces where they are convex, triangles elsewhere |
+| Colours | Linear, as the format requires | sRGB, as SketchUp writes them | sRGB, in a second file. Both are in one ZIP file |
+
+**GLB.** Binary glTF.
 
 ```
 Building                 position of the building
@@ -198,11 +221,36 @@ Coordinates in the file have 32 bits. They are relative to the middle of the bui
 plan, bottom and top, in the coordinates of the wall's mesh. The schema is `solidExtrasSchema` in
 `packages/shared/src/schemas/solid.ts`. Other programs ignore it.
 
+**DAE.** COLLADA 1.4.1, valid against its official schema, which SketchUp checks by default. The structure
+is that of SketchUp's own files: each element is a node in `library_nodes`, and so is each kind, which refers
+to its elements. The import option "Merge Coplanar Faces", on by default, removes the triangles inside a flat
+face. Names have underscores instead of spaces, because the format allows none. SketchUp does not take over
+names from DAE files, but the kinds can be told apart by their material.
+
+**OBJ.** The format knows neither units nor which way is up, so a comment in the file says it.
+
+### SketchUp editions
+
+From SketchUp's own documentation and forum in December 2026, not tested by us:
+
+| Edition | DAE | GLB | OBJ |
+|---|---|---|---|
+| Pro, Studio (desktop) | Yes | From 2025 | Only with an extension |
+| Go (browser) | Yes | No | No |
+| Free (browser) | No | No | No |
+
+Sources: [importing COLLADA files](https://help.sketchup.com/en/sketchup/importing-and-exporting-collada-files),
+[glTF files](https://help.sketchup.com/en/sketchup/working-gltf-files),
+[files in SketchUp for Web](https://help.sketchup.com/en/sketchup-web/file-management),
+[names are not imported](https://forums.sketchup.com/t/317499),
+[the smallest distance](https://forums.sketchup.com/t/348704).
+What to check in SketchUp itself is in [sketchup-test.md](sketchup-test.md).
+
 ### Measured quality of the solids
 
 `uv run python -m evaluation.solids` builds models from the generated plans and from drawings of them, reads the
-files again, and compares them with areas that are worked out separately. Results are in
-[progress.md](progress.md).
+files again, and compares them with areas that are worked out separately. `--format` chooses `glb`, `dae` or
+`obj`. Results are in [progress.md](progress.md).
 
 ## In the browser
 

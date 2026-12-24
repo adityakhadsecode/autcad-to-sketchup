@@ -3,10 +3,11 @@
 Turns 2D CAD floor plans into editable 3D models for SketchUp. AI interprets the drawing; deterministic
 code builds the geometry.
 
-**Status: Phase 4 of 6.** You can upload a DXF, see it as an accurate 2D drawing and confirm its unit.
+**Status: Phase 5 of 6.** You can upload a DXF, see it as an accurate 2D drawing and confirm its unit.
 Walls, doors, windows, columns, stairs and rooms are then found in it, and you can correct them by hand.
 Once you have entered the heights, a 3D model is built. You can look at it and change it in the browser, and
-download it as a GLB file. DAE and OBJ files, and a check in SketchUp itself, are still to come. See
+download it as a DAE file for SketchUp, or as GLB or OBJ for other programs. The files were checked with
+several readers, but [not yet in SketchUp itself](docs/sketchup-test.md). See
 [docs/progress.md](docs/progress.md). "Planform", the name in the interface, is a placeholder.
 
 ## Run it
@@ -61,4 +62,5 @@ account as `AI_API_KEY` to `apps/worker/.dev.vars`; see [AI service](docs/api.md
 - [API](docs/api.md): endpoints, errors and the processor contract
 - [Geometry](docs/geometry.md): the parsed document, detection, 3D models, conventions, tolerances and checks
 - [Implementation plan](docs/implementation-plan.md): phases and risks
+- [SketchUp test](docs/sketchup-test.md): what a person with SketchUp should check
 - [Progress](docs/progress.md): what works, how it was verified, and what is open

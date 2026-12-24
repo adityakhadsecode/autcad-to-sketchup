@@ -1,0 +1,30 @@
+# Test in SketchUp
+
+The exported files follow the rules that SketchUp is known to have, and other programs read them correctly.
+Whether SketchUp does what we expect can only be seen in SketchUp. This takes about ten minutes.
+
+**File.** Upload `samples/apartment.dxf`, enter Storey 3000, Doors 2100, Window sills 900, Window tops 2100 and
+Floor slab 150, create the 3D model, and choose Export › Download DAE.
+
+**Import.** File › Import, select the file, and leave the options as they are.
+
+| Check | How | Expected |
+|---|---|---|
+| Accepted | | No message about an invalid file |
+| Size | Tape measure over the outside | 12.00 × 9.00 m, 3.15 m high with the floor slab |
+| Upright | | The floor is at the bottom, and the axes are parallel to the walls |
+| Separate | Double-click the building, then a kind, then an element | 4 external walls, 4 internal walls, 5 columns, 1 floor, each its own component |
+| Closed | Entity Info of an element | "Solid Component" with a volume. Floor 16.2 m³, each column 0.27 m³ |
+| Faces | Look at a wall with a window | No diagonal lines on flat faces, and nothing missing around the window |
+| Colours | | Four materials. External and internal walls differ a little |
+| Editable | Push/Pull on the end of a wall | Only this wall changes |
+| Names | Outliner | Expected to be lost, "Component#1" and so on. Tell us if they are not |
+
+Then the same with the GLB file, where the edition can import it. Two questions are open there: are there diagonal
+lines on the faces, and are the names kept? If the names are kept and there are no lines, GLB is the better choice for
+these editions.
+
+**Please note** the edition and version of SketchUp, the system, and a screenshot of anything unexpected.
+
+A second test with a real plan is worth more than the sample: walls that do not meet exactly are where faces would
+go missing.
