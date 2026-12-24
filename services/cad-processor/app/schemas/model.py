@@ -13,6 +13,7 @@ SCHEMA_VERSION = "1.0.0"
 
 #: Limit for walls, openings and columns.
 MAX_ELEMENTS = 5000
+MAX_FURNITURE = 2000
 
 Coordinate = Annotated[float, Field(ge=-1e13, le=1e13)]
 Point = tuple[Coordinate, Coordinate]
@@ -112,11 +113,52 @@ class Stair(Model):
         return self
 
 
+FurnitureKind = Literal[
+    "bed",
+    "sofa",
+    "chair",
+    "table",
+    "cabinet",
+    "counter",
+    "appliance",
+    "toilet",
+    "basin",
+    "bathtub",
+    "shower",
+    "other",
+]
+
+
+class Furniture(Model):
+    id: Id
+    kind: FurnitureKind
+    shape: Annotated[PolygonShape | CircleShape, Field(discriminator="type")]
+    front: Annotated[float, Field(ge=0, lt=360)] | None = None
+    height: Length | None = None
+    material: Id | None = None
+    source: Source
+
+
 class Room(Model):
     id: Id
     name: str = Field(min_length=1, max_length=120)
     anchor: Point
     source: Source
+
+
+class FurnitureHeights(Model):
+    bed: Length | None = None
+    sofa: Length | None = None
+    chair: Length | None = None
+    table: Length | None = None
+    cabinet: Length | None = None
+    counter: Length | None = None
+    appliance: Length | None = None
+    toilet: Length | None = None
+    basin: Length | None = None
+    bathtub: Length | None = None
+    shower: Length | None = None
+    other: Length | None = None
 
 
 class Heights(Model):
@@ -128,6 +170,7 @@ class Heights(Model):
     slab: Length | None = None
     stair: Length | None = None
     stair_slab: Length | None = None
+    furniture: FurnitureHeights = Field(default_factory=FurnitureHeights)
 
 
 class Roof(Model):
@@ -153,6 +196,7 @@ class Finishes(Model):
     column: Id | None = None
     slab: Id | None = None
     stair: Id | None = None
+    furniture: Id | None = None
     roof: Id | None = None
 
 
@@ -164,6 +208,7 @@ class BuildingModel(Model):
     openings: list[Opening] = Field(max_length=MAX_ELEMENTS)
     columns: list[Column] = Field(max_length=MAX_ELEMENTS)
     stairs: list[Stair] = Field(max_length=500)
+    furniture: list[Furniture] = Field(default_factory=list, max_length=MAX_FURNITURE)
     rooms: list[Room] = Field(max_length=2000)
     roof: Roof | None = None
     materials: list[Material] = Field(default_factory=list, max_length=100)
@@ -188,6 +233,9 @@ IssueCode = Literal[
     "stair_incomplete",
     "stair_steps",
     "stair_in_wall",
+    "furniture_in_wall",
+    "furniture_height",
+    "furniture_left_out",
     "roof_incomplete",
     "roof_gable",
     "roof_form",

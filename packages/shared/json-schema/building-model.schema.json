@@ -121,6 +121,196 @@
               "type": "null"
             }
           ]
+        },
+        "furniture": {
+          "default": {
+            "bed": null,
+            "sofa": null,
+            "chair": null,
+            "table": null,
+            "cabinet": null,
+            "counter": null,
+            "appliance": null,
+            "toilet": null,
+            "basin": null,
+            "bathtub": null,
+            "shower": null,
+            "other": null
+          },
+          "type": "object",
+          "properties": {
+            "bed": {
+              "default": null,
+              "anyOf": [
+                {
+                  "type": "number",
+                  "exclusiveMinimum": 0,
+                  "maximum": 1000000000000
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "sofa": {
+              "default": null,
+              "anyOf": [
+                {
+                  "type": "number",
+                  "exclusiveMinimum": 0,
+                  "maximum": 1000000000000
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "chair": {
+              "default": null,
+              "anyOf": [
+                {
+                  "type": "number",
+                  "exclusiveMinimum": 0,
+                  "maximum": 1000000000000
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "table": {
+              "default": null,
+              "anyOf": [
+                {
+                  "type": "number",
+                  "exclusiveMinimum": 0,
+                  "maximum": 1000000000000
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "cabinet": {
+              "default": null,
+              "anyOf": [
+                {
+                  "type": "number",
+                  "exclusiveMinimum": 0,
+                  "maximum": 1000000000000
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "counter": {
+              "default": null,
+              "anyOf": [
+                {
+                  "type": "number",
+                  "exclusiveMinimum": 0,
+                  "maximum": 1000000000000
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "appliance": {
+              "default": null,
+              "anyOf": [
+                {
+                  "type": "number",
+                  "exclusiveMinimum": 0,
+                  "maximum": 1000000000000
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "toilet": {
+              "default": null,
+              "anyOf": [
+                {
+                  "type": "number",
+                  "exclusiveMinimum": 0,
+                  "maximum": 1000000000000
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "basin": {
+              "default": null,
+              "anyOf": [
+                {
+                  "type": "number",
+                  "exclusiveMinimum": 0,
+                  "maximum": 1000000000000
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "bathtub": {
+              "default": null,
+              "anyOf": [
+                {
+                  "type": "number",
+                  "exclusiveMinimum": 0,
+                  "maximum": 1000000000000
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "shower": {
+              "default": null,
+              "anyOf": [
+                {
+                  "type": "number",
+                  "exclusiveMinimum": 0,
+                  "maximum": 1000000000000
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "other": {
+              "default": null,
+              "anyOf": [
+                {
+                  "type": "number",
+                  "exclusiveMinimum": 0,
+                  "maximum": 1000000000000
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            }
+          },
+          "required": [
+            "bed",
+            "sofa",
+            "chair",
+            "table",
+            "cabinet",
+            "counter",
+            "appliance",
+            "toilet",
+            "basin",
+            "bathtub",
+            "shower",
+            "other"
+          ],
+          "additionalProperties": false
         }
       },
       "required": [
@@ -131,7 +321,8 @@
         "opening",
         "slab",
         "stair",
-        "stair_slab"
+        "stair_slab",
+        "furniture"
       ],
       "additionalProperties": false
     },
@@ -858,6 +1049,207 @@
         "additionalProperties": false
       }
     },
+    "furniture": {
+      "default": [],
+      "maxItems": 2000,
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 64
+          },
+          "kind": {
+            "type": "string",
+            "enum": [
+              "bed",
+              "sofa",
+              "chair",
+              "table",
+              "cabinet",
+              "counter",
+              "appliance",
+              "toilet",
+              "basin",
+              "bathtub",
+              "shower",
+              "other"
+            ]
+          },
+          "shape": {
+            "oneOf": [
+              {
+                "type": "object",
+                "properties": {
+                  "type": {
+                    "type": "string",
+                    "const": "polygon"
+                  },
+                  "points": {
+                    "minItems": 3,
+                    "maxItems": 200,
+                    "type": "array",
+                    "items": {
+                      "type": "array",
+                      "prefixItems": [
+                        {
+                          "type": "number",
+                          "minimum": -10000000000000,
+                          "maximum": 10000000000000
+                        },
+                        {
+                          "type": "number",
+                          "minimum": -10000000000000,
+                          "maximum": 10000000000000
+                        }
+                      ],
+                      "items": false,
+                      "minItems": 2,
+                      "maxItems": 2
+                    }
+                  }
+                },
+                "required": [
+                  "type",
+                  "points"
+                ],
+                "additionalProperties": false
+              },
+              {
+                "type": "object",
+                "properties": {
+                  "type": {
+                    "type": "string",
+                    "const": "circle"
+                  },
+                  "center": {
+                    "type": "array",
+                    "prefixItems": [
+                      {
+                        "type": "number",
+                        "minimum": -10000000000000,
+                        "maximum": 10000000000000
+                      },
+                      {
+                        "type": "number",
+                        "minimum": -10000000000000,
+                        "maximum": 10000000000000
+                      }
+                    ],
+                    "items": false,
+                    "minItems": 2,
+                    "maxItems": 2
+                  },
+                  "radius": {
+                    "type": "number",
+                    "exclusiveMinimum": 0,
+                    "maximum": 1000000000000
+                  }
+                },
+                "required": [
+                  "type",
+                  "center",
+                  "radius"
+                ],
+                "additionalProperties": false
+              }
+            ]
+          },
+          "front": {
+            "default": null,
+            "anyOf": [
+              {
+                "type": "number",
+                "minimum": 0,
+                "exclusiveMaximum": 360
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "height": {
+            "default": null,
+            "anyOf": [
+              {
+                "type": "number",
+                "exclusiveMinimum": 0,
+                "maximum": 1000000000000
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "material": {
+            "default": null,
+            "anyOf": [
+              {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 64
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "source": {
+            "type": "object",
+            "properties": {
+              "method": {
+                "type": "string",
+                "enum": [
+                  "rules",
+                  "ai",
+                  "user"
+                ]
+              },
+              "confidence": {
+                "type": "number",
+                "minimum": 0,
+                "maximum": 1
+              },
+              "entity_ids": {
+                "maxItems": 100,
+                "type": "array",
+                "items": {
+                  "type": "string",
+                  "maxLength": 64
+                }
+              },
+              "evidence": {
+                "maxItems": 10,
+                "type": "array",
+                "items": {
+                  "type": "string",
+                  "maxLength": 300
+                }
+              }
+            },
+            "required": [
+              "method",
+              "confidence",
+              "entity_ids",
+              "evidence"
+            ],
+            "additionalProperties": false
+          }
+        },
+        "required": [
+          "id",
+          "kind",
+          "shape",
+          "front",
+          "height",
+          "material",
+          "source"
+        ],
+        "additionalProperties": false
+      }
+    },
     "rooms": {
       "maxItems": 2000,
       "type": "array",
@@ -1056,6 +1448,7 @@
         "column": null,
         "slab": null,
         "stair": null,
+        "furniture": null,
         "roof": null
       },
       "type": "object",
@@ -1138,6 +1531,19 @@
             }
           ]
         },
+        "furniture": {
+          "default": null,
+          "anyOf": [
+            {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 64
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
         "roof": {
           "default": null,
           "anyOf": [
@@ -1159,6 +1565,7 @@
         "column",
         "slab",
         "stair",
+        "furniture",
         "roof"
       ],
       "additionalProperties": false
@@ -1172,6 +1579,7 @@
     "openings",
     "columns",
     "stairs",
+    "furniture",
     "rooms",
     "roof",
     "materials",

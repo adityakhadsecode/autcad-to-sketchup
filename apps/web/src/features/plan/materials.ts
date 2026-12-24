@@ -59,6 +59,7 @@ export const FINISH_NAMES: Record<FinishKind, string> = {
   column: "Columns",
   slab: "Floors",
   stair: "Stairs",
+  furniture: "Furniture",
   roof: "Roof",
 };
 
@@ -68,14 +69,23 @@ export function finishKinds(model: BuildingModel, resolution: Pick<Resolution, "
   if (model.columns.length) present.add("column");
   if (model.heights.slab !== null) present.add("slab");
   if (model.stairs.length) present.add("stair");
+  if (model.furniture.length) present.add("furniture");
   if (model.roof) present.add("roof");
   return (Object.keys(FINISH_NAMES) as FinishKind[]).filter(
     (kind) => present.has(kind) || model.finishes[kind] !== null,
   );
 }
 
+/** The elements that can have a material of their own. */
+export const withMaterial = ({ walls, columns, stairs, furniture }: BuildingModel) => [
+  ...walls,
+  ...columns,
+  ...stairs,
+  ...furniture,
+];
+
 /** How many elements have this material of their own, and which kinds use it. */
 export function usesOf(model: BuildingModel, id: string): number {
-  const own = [...model.walls, ...model.columns, ...model.stairs].filter(({ material }) => material === id).length;
+  const own = withMaterial(model).filter(({ material }) => material === id).length;
   return own + Object.values(model.finishes).filter((finish) => finish === id).length;
 }

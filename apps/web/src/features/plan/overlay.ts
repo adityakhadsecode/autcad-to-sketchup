@@ -1,5 +1,5 @@
 /** Draws the building model over the drawing and turns pointer input into changes. */
-import type { BuildingModel, Opening, Point, Polygon, Stair, Wall } from "@planform/shared";
+import type { BuildingModel, Furniture, Opening, Point, Polygon, Stair, Wall } from "@planform/shared";
 import { CANVAS_COLOR } from "@/features/drawing/colors";
 import { distance, distanceToSegment, insideLoops } from "@/features/drawing/geometry";
 import type { CanvasOverlay, Frame, Pointer } from "@/features/drawing/renderer";
@@ -7,6 +7,7 @@ import { formatArea, formatNumber } from "@/lib/format";
 import {
   type Side,
   addColumn,
+  addFurniture,
   addOpening,
   addRoom,
   addStair,
@@ -21,6 +22,7 @@ import {
   updateOpenings,
 } from "./edit";
 import type { EditorState, PlanEditor } from "./editor";
+import { bySize, frontMark } from "./furniture";
 import {
   type Ends,
   add,
@@ -48,6 +50,7 @@ export const PLAN_COLORS = {
   opening: "#a3adb5",
   column: "#b7a0e6",
   stair: "#a3c585",
+  furniture: "#c9b896",
   roof: "#e58aa4",
   room: "#e8ebed",
 } as const;
@@ -121,7 +124,7 @@ export class PlanOverlay implements CanvasOverlay {
     this.pointer = pointer;
     const { tool } = this.state;
     if (tool === "select") this.dragging = this.grabAt(pointer);
-    else if (tool === "column" || tool === "stair") {
+    else if (tool === "column" || tool === "stair" || tool === "furniture") {
       const { point } = this.snapped(pointer);
       this.dragging = { type: "shape", from: point, to: point };
     }
@@ -189,16 +192,19 @@ export class PlanOverlay implements CanvasOverlay {
     const { tool, settings, model } = this.state;
     const step = dragStep(model);
     if (!keep) return;
-    if (tool === "column" && settings.columnShape === "circle") {
+    const insert = (shape: Furniture["shape"]) =>
+      editor.insert((base) =>
+        tool === "furniture" ? addFurniture(base, shape, settings.furniture) : addColumn(base, shape),
+      );
+    if (this.drawsCircle) {
       const radius = distance(from, to);
-      if (radius > step) editor.insert((base) => addColumn(base, { type: "circle", center: from, radius }));
+      if (radius > step) insert({ type: "circle", center: from, radius });
       return;
     }
     if (Math.abs(from[0] - to[0]) <= step || Math.abs(from[1] - to[1]) <= step) return;
     const points = rectangle(from, to);
-    editor.insert((base) =>
-      tool === "column" ? addColumn(base, { type: "polygon", points }) : addStair(base, points),
-    );
+    if (tool === "stair") editor.insert((base) => addStair(base, points));
+    else insert({ type: "polygon", points });
   }
 
   click(pointer: Pointer): void {
@@ -232,6 +238,11 @@ export class PlanOverlay implements CanvasOverlay {
       case "room":
         if (editor.insert((model) => addRoom(model, "Room", pointer.point))) this.options.onNewRoom();
     }
+  }
+
+  private get drawsCircle(): boolean {
+    const { tool, settings } = this.state;
+    return (tool === "column" || tool === "furniture") && settings.shapes[tool] === "circle";
   }
 
   private snapped(pointer: Pointer, from: Point | null = null, except?: ReadonlySet<string>): Snap {
@@ -294,15 +305,16 @@ export class PlanOverlay implements CanvasOverlay {
         Math.abs(beside(wall, point)) <= (wall.thickness ?? 0) / 2 + reach;
       if (inside) return opening.id;
     }
-    for (const { id, shape } of model.columns) {
-      const inside =
-        shape.type === "circle"
-          ? distance(shape.center, point) <= shape.radius + reach
-          : insideLoops(point, [shape.points]);
-      if (inside) return id;
-    }
+    const isIn = ({ shape }: Pick<Furniture, "shape">) =>
+      shape.type === "circle"
+        ? distance(shape.center, point) <= shape.radius + reach
+        : insideLoops(point, [shape.points]);
+    const column = model.columns.find(isIn);
+    if (column) return column.id;
     const wall = this.wallNear(point, pixel);
     if (wall) return wall.id;
+    const piece = bySize(model).find(isIn);
+    if (piece) return piece.id;
     const stair = model.stairs.find(({ outline }) => insideLoops(point, [outline]));
     if (stair) return stair.id;
     const named = model.rooms.find(({ anchor }) => distance(anchor, point) <= 3 * reach);
@@ -359,6 +371,13 @@ export class PlanOverlay implements CanvasOverlay {
       context.globalAlpha = 0.07;
       context.fillStyle = ACCENT;
       context.fill(layout.rooms, "evenodd");
+      context.fillStyle = context.strokeStyle = PLAN_COLORS.furniture;
+      context.globalAlpha = 0.16;
+      context.fill(layout.furniture);
+      context.globalAlpha = 1;
+      context.lineWidth = 1.25 * pixel;
+      context.stroke(layout.furniture);
+      for (const piece of model.furniture) this.drawFront(frame, piece, pixel);
       context.globalAlpha = 0.72;
       for (const kind of ["internal", "external"] as const) {
         context.fillStyle = PLAN_COLORS[kind];
@@ -443,6 +462,18 @@ export class PlanOverlay implements CanvasOverlay {
     const back = scaled(direction({ start: last, end: before }), size);
     const side = scaled(leftOf(back), 0.4);
     context.fill(ring([last, add(add(last, back), side), subtract(add(last, back), side)]));
+  }
+
+  /** A mark at the side that a bed or a chair is used from. */
+  private drawFront({ context, origin }: Frame, piece: Furniture, pixel: number): void {
+    const front = frontMark(piece);
+    if (!front) return;
+    const { at, ahead, size } = front;
+    const height = Math.min(7 * pixel, size / 4);
+    const tip = subtract(subtract(at, origin), scaled(ahead, height / 2));
+    const base = subtract(tip, scaled(ahead, height));
+    const side = scaled(leftOf(ahead), height);
+    context.fill(ring([tip, add(base, side), subtract(base, side)]));
   }
 
   private drawOpening({ context, origin }: Frame, opening: Opening, pixel: number, ghost = false): void {
@@ -534,7 +565,8 @@ export class PlanOverlay implements CanvasOverlay {
         return wall && ring(local(openingBand(wall, found.element, wall.thickness ?? 0)));
       }
       case "column":
-        return columnPath(found.element.shape, origin);
+      case "furniture":
+        return shapePath(found.element.shape, origin);
       case "stair":
         return ring(local(found.element.outline));
       case "room": {
@@ -648,8 +680,8 @@ export class PlanOverlay implements CanvasOverlay {
 
     if (dragging?.type === "shape") {
       const { from, to } = dragging;
-      if (tool === "column" && settings.columnShape === "circle") {
-        ghost(columnPath({ type: "circle", center: from, radius: distance(from, to) }, origin));
+      if (this.drawsCircle) {
+        ghost(shapePath({ type: "circle", center: from, radius: distance(from, to) }, origin));
         this.drawLength(frame, { start: from, end: to }, 0);
         return;
       }
@@ -700,6 +732,7 @@ interface Layout {
   /** Walls of unknown thickness. */
   thin: Path2D;
   columns: Path2D;
+  furniture: Path2D;
   stairs: Path2D;
   steps: Path2D;
   /** The edge of the roof. */
@@ -720,6 +753,7 @@ function buildLayout({ model, resolution, resolvedModel }: EditorState, origin: 
     walls: { external: new Path2D(), internal: new Path2D() },
     thin: new Path2D(),
     columns: new Path2D(),
+    furniture: new Path2D(),
     stairs: new Path2D(),
     steps: new Path2D(),
     eaves: new Path2D(),
@@ -752,7 +786,8 @@ function buildLayout({ model, resolution, resolvedModel }: EditorState, origin: 
     layout.walls[kind].addPath(path);
     if (isUncertain({ kind: "wall", element: wall })) layout.uncertainWalls.addPath(path);
   }
-  for (const { shape } of model.columns) layout.columns.addPath(columnPath(shape, origin));
+  for (const { shape } of model.columns) layout.columns.addPath(shapePath(shape, origin));
+  for (const { shape } of model.furniture) layout.furniture.addPath(shapePath(shape, origin));
   for (const { outline, flights, landings } of model.stairs) {
     layout.stairs.addPath(ring(local(outline)));
     for (const [start, end] of flights.flatMap(stepLines)) {
@@ -776,8 +811,8 @@ function buildLayout({ model, resolution, resolvedModel }: EditorState, origin: 
     if (item.kind === "opening") {
       const wall = findWall(model, item.element.wall_id);
       if (wall) layout.uncertain.addPath(ring(local(openingBand(wall, item.element, wall.thickness ?? 0))));
-    } else if (item.kind === "column") {
-      layout.uncertain.addPath(columnPath(item.element.shape, origin));
+    } else if (item.kind === "column" || item.kind === "furniture") {
+      layout.uncertain.addPath(shapePath(item.element.shape, origin));
     } else if (item.kind === "stair") {
       layout.uncertain.addPath(ring(local(item.element.outline)));
     }
@@ -795,7 +830,7 @@ function ring(points: readonly Point[]): Path2D {
   return path;
 }
 
-function columnPath(shape: BuildingModel["columns"][number]["shape"], origin: Point): Path2D {
+function shapePath(shape: Furniture["shape"], origin: Point): Path2D {
   if (shape.type === "polygon") return ring(shape.points.map((point) => subtract(point, origin)));
   const path = new Path2D();
   path.arc(...subtract(shape.center, origin), shape.radius, 0, 2 * Math.PI);

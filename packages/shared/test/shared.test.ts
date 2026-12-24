@@ -2,10 +2,12 @@ import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 import { renderSchemas } from "../scripts/render-schemas";
 import {
+  NO_FURNITURE_HEIGHTS,
   buildingModelSchema,
   canonicalRequest,
   detectSignature,
   entitySchema,
+  furnitureSchema,
   resolutionSchema,
   signRequest,
 } from "../src/index";
@@ -61,7 +63,7 @@ describe("IR schema", () => {
     expect(entitySchema.safeParse({ ...base, type: "line", start: [0, Number.NaN], end: [1, 1] }).success).toBe(false);
   });
 
-  it("still reads plans that were saved before there were roofs", () => {
+  it("still reads plans that were saved before there were roofs and furniture", () => {
     const wall = { id: "a", start: [0, 0], end: [5000, 0], thickness: 200, height: null, classification: null, material: null };
     const source = { method: "user", confidence: 1, entity_ids: [], evidence: [] };
     const heights = { wall: 3000, door: null, window_sill: null, window_head: null, opening: null, slab: null };
@@ -80,12 +82,29 @@ describe("IR schema", () => {
     expect(plan.roof).toBeNull();
     expect(plan.walls[0]!.roof_side).toBeNull();
     expect(plan.finishes.roof).toBeNull();
+    expect(plan.furniture).toEqual([]);
+    expect(plan.heights.furniture).toEqual(NO_FURNITURE_HEIGHTS);
+    expect(plan.finishes.furniture).toBeNull();
     expect(resolutionSchema.parse({ walls: [], rooms: [], issues: [] }).roofs).toEqual([]);
 
     const roof = { form: "gable", pitch: 35 };
     expect(buildingModelSchema.parse({ ...saved, roof }).roof).toEqual({ ...roof, overhang: 0, thickness: null, direction: null });
     for (const wrong of [{ pitch: 0 }, { pitch: 90 }, { overhang: -1 }, { direction: 360 }, { form: "dome" }]) {
       expect(buildingModelSchema.safeParse({ ...saved, roof: { ...roof, ...wrong } }).success).toBe(false);
+    }
+  });
+
+  it("checks furniture", () => {
+    const piece = {
+      id: "f",
+      kind: "bed",
+      shape: { type: "circle", center: [0, 0], radius: 5 },
+      material: null,
+      source: { method: "user", confidence: 1, entity_ids: [], evidence: [] },
+    };
+    expect(furnitureSchema.parse(piece)).toEqual({ ...piece, front: null, height: null });
+    for (const wrong of [{ kind: "spaceship" }, { front: 360 }, { front: -90 }, { height: 0 }]) {
+      expect(furnitureSchema.safeParse({ ...piece, ...wrong }).success).toBe(false);
     }
   });
 

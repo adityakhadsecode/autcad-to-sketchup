@@ -13,6 +13,7 @@ from shapely import MultiPolygon, Polygon
 
 from app.geometry.axis import Axis, Vec
 from app.geometry.overlay import GRID_MM, difference
+from app.geometry.shapes import outline_polygon
 from app.geometry.solid import Layer, Solid, extrude, stack
 from app.schemas import model as m
 from app.schemas.ir import MM_PER_UNIT
@@ -172,7 +173,7 @@ def stair_parts(model: m.BuildingModel, stair: m.Stair, origin: Vec, solid) -> l
         axis = _axis(flight, origin)
         low, high, _ = _overlap(axis, solid, mm)
         steps = flight.risers or 0
-        landing = _local(landings[index], origin) if index < len(landings) else None
+        landing = outline_polygon(landings[index], origin) if index < len(landings) else None
         profile = _profile(
             axis.length, steps, riser, level, slab, _depth(landing, axis) if landing else None
         )
@@ -188,11 +189,6 @@ def stair_parts(model: m.BuildingModel, stair: m.Stair, origin: Vec, solid) -> l
             if built:
                 parts.append(Part(f"landing {index + 1}", built))
     return parts
-
-
-def _local(outline: m.Outline, origin: Vec) -> Polygon:
-    polygon = Polygon([(x - origin[0], y - origin[1]) for x, y in outline])
-    return polygon if polygon.is_valid else polygon.convex_hull
 
 
 def _thick(area, mm: float) -> MultiPolygon:

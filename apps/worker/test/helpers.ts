@@ -7,7 +7,7 @@ import type {
   JobMessage,
   Project,
 } from "@planform/shared";
-import { NO_FINISHES } from "@planform/shared";
+import { NO_FINISHES, NO_FURNITURE_HEIGHTS } from "@planform/shared";
 import { expect, vi } from "vitest";
 import type { Env } from "../src/env";
 import worker from "../src/index";
@@ -136,7 +136,7 @@ export function buildingModel(walls = 1): BuildingModel {
   return {
     schema_version: "1.0.0",
     unit: "mm",
-    heights: { wall: null, door: null, window_sill: null, window_head: null, opening: null, slab: null, stair: null, stair_slab: null },
+    heights: { wall: null, door: null, window_sill: null, window_head: null, opening: null, slab: null, stair: null, stair_slab: null, furniture: NO_FURNITURE_HEIGHTS },
     walls: Array.from({ length: walls }, (_, index) => ({
       id: `w${index + 1}`,
       start: [0, index * 1000],
@@ -165,6 +165,7 @@ export function buildingModel(walls = 1): BuildingModel {
       : [],
     columns: [],
     stairs: [],
+    furniture: [],
     rooms: [],
     roof: null,
     materials: [],

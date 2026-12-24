@@ -39,3 +39,18 @@ def test_hint(name, expected):
 
 def test_ambiguous_name_keeps_its_evidence():
     assert classify_layer_name("DOORS-WINDOWS") == (None, ["doors", "windows"])
+
+
+@pytest.mark.parametrize(
+    ("name", "category"),
+    [
+        ("Beds", "furniture"),
+        ("Stühle", "furniture"),
+        ("Kitchen Sinks", "fixture"),
+        # A schedule, or the lights of an electrical plan.
+        ("TABLE", None),
+        ("E-LIT", None),
+    ],
+)
+def test_layers_named_after_objects(name, category):
+    assert classify_layer_name(name)[0] == category

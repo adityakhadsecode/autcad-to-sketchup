@@ -28,3 +28,14 @@ class DetectionSettings:
     max_tread: float = 450.0
     min_column: float = 100.0
     max_column: float = 2000.0
+    #: The shorter side of a piece of furniture.
+    min_furniture: float = 120.0
+    #: Loose shapes narrower than this belong to what they touch, if there is anything.
+    min_loose_furniture: float = 300.0
+    #: Shapes that fill a rectangle of up to this length together, like the parts of a sofa.
+    max_joined_furniture: float = 3200.0
+    #: What is wider than this on both sides is an area with furniture, not a piece of it.
+    max_furniture: float = 4000.0
+    #: Lines that end at walls enclose a counter or a wardrobe up to this depth and length.
+    max_built_in: float = 1000.0
+    max_built_in_length: float = 10_000.0

@@ -7,7 +7,7 @@ direction and thickness, and the other way round. This does not depend on where 
 import math
 from dataclasses import dataclass, field
 
-from shapely import Point, Polygon
+from shapely import Point, Polygon, box
 
 from app.schemas import model as m
 from app.schemas.ir import MM_PER_UNIT
@@ -58,6 +58,8 @@ class Score:
     stairs: Tally = field(default_factory=Tally)
     rooms: Tally = field(default_factory=Tally)
     names: Tally = field(default_factory=Tally)
+    #: Where a layer or block says that something is furniture.
+    furniture: Tally = field(default_factory=Tally)
 
     def __iadd__(self, other: "Score") -> "Score":
         for name, tally in vars(self).items():
@@ -135,6 +137,7 @@ def score(plan: Plan, style: Style, model: m.BuildingModel, resolution: m.Resolu
     # Without a thickness, rooms reach to the centre lines.
     tolerance = 0.25 if style.walls == "single" else 0.03
     _score_rooms(plan, model, resolution, at, mm, tolerance, result)
+    _score_furniture(plan, style, model, at, result.furniture)
     return result
 
 
@@ -254,9 +257,33 @@ def _score_rooms(plan, model, resolution, at, mm: float, tolerance: float, resul
                 break
 
 
+def _score_furniture(plan: Plan, style: Style, model: m.BuildingModel, at, tally: Tally) -> None:
+    truth = []
+    if style.furniture != "none" and style.layers not in ("cryptic", "zero"):
+        for item in plan.furniture:
+            x, y = item.corner
+            truth.append(box(x, y, x + item.width, y + item.depth))
+    found = [
+        Point(at(piece.shape.center)).buffer(piece.shape.radius * MM_PER_UNIT[model.unit])
+        if isinstance(piece.shape, m.CircleShape)
+        else Polygon([at(point) for point in piece.shape.points])
+        for piece in model.furniture
+    ]
+    tally.expected += len(truth)
+    tally.detected += len(found)
+    for shape in truth:
+        match = next(
+            (o for o in found if o.intersection(shape).area > 0.95 * o.union(shape).area), None
+        )
+        if match is not None:
+            found.remove(match)
+            tally.found += 1
+            tally.right += 1
+
+
 def report(scores: dict[str, Score]) -> str:
     columns = ["walls", "exposure", "openings", "places", "swings", "columns", "stairs", "rooms"]
-    columns.append("names")
+    columns += ["names", "furniture"]
     lines = [f"{'recall / precision in %':32}" + "".join(f"{name:>14}" for name in columns)]
     for title, result in scores.items():
         cells = []

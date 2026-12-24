@@ -11,6 +11,7 @@ export interface PlanCounts {
   opening: number;
   column: number;
   stair: number;
+  furniture: number;
   room: number;
 }
 
@@ -28,6 +29,7 @@ export function countElements(model: BuildingModel, resolution: Resolution): Pla
     opening: openings("opening"),
     column: model.columns.length,
     stair: model.stairs.length,
+    furniture: model.furniture.length,
     room: resolution.rooms.length,
   };
 }
@@ -40,6 +42,7 @@ const LABELS: Record<keyof PlanCounts, string> = {
   opening: "Open passages",
   column: "Columns",
   stair: "Stairs",
+  furniture: "Furniture",
   room: "Enclosed rooms",
 };
 

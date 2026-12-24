@@ -1,5 +1,5 @@
 import type { BuildingModel, Opening, Point, Wall } from "@planform/shared";
-import { NO_FINISHES } from "@planform/shared";
+import { NO_FINISHES, NO_FURNITURE_HEIGHTS } from "@planform/shared";
 
 const source = { method: "rules" as const, confidence: 0.9, entity_ids: ["e1"], evidence: ["Two lines"] };
 
@@ -31,11 +31,12 @@ export const opening = (id: string, wall_id: string, position: number, fields: P
 export const model = (walls: Wall[], openings: Opening[] = []): BuildingModel => ({
   schema_version: "1.0.0",
   unit: "mm",
-  heights: { wall: null, door: null, window_sill: null, window_head: null, opening: null, slab: null, stair: null, stair_slab: null },
+  heights: { wall: null, door: null, window_sill: null, window_head: null, opening: null, slab: null, stair: null, stair_slab: null, furniture: NO_FURNITURE_HEIGHTS },
   walls,
   openings,
   columns: [],
   stairs: [],
+  furniture: [],
   rooms: [],
   roof: null,
   materials: [],

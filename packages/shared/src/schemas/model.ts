@@ -12,7 +12,7 @@ import { layerCategorySchema, pointSchema, unitSchema } from "./ir";
 export const MODEL_SCHEMA_VERSION = "1.0.0";
 
 /** Limits that keep one model small enough to check and draw interactively. */
-export const MODEL_LIMITS = { walls: 5000, openings: 5000, columns: 5000, stairs: 500, rooms: 2000, materials: 100 } as const;
+export const MODEL_LIMITS = { walls: 5000, openings: 5000, columns: 5000, stairs: 500, furniture: 2000, rooms: 2000, materials: 100 } as const;
 
 export const idSchema = z.string().min(1).max(64);
 const lengthSchema = z.number().positive().max(1e12);
@@ -128,6 +128,37 @@ export const stairSchema = z.object({
 });
 export type Stair = z.infer<typeof stairSchema>;
 
+/** `other`: furniture for which the drawing does not say what it is. */
+export const furnitureKindSchema = z.enum([
+  "bed",
+  "sofa",
+  "chair",
+  "table",
+  "cabinet",
+  "counter",
+  "appliance",
+  "toilet",
+  "basin",
+  "bathtub",
+  "shower",
+  "other",
+]);
+export type FurnitureKind = z.infer<typeof furnitureKindSchema>;
+
+/** A piece of furniture or a sanitary fixture that stands on the floor. */
+export const furnitureSchema = z.object({
+  id: idSchema,
+  kind: furnitureKindSchema,
+  shape: columnShapeSchema,
+  /** From its back to its front, in degrees from the X axis, counter-clockwise. Null: not known. */
+  front: z.number().min(0).lt(360).nullable().default(null),
+  /** Up to its highest point. Null: as in `heights.furniture` for its kind. */
+  height: lengthSchema.nullable().default(null),
+  material: materialIdSchema,
+  source: sourceSchema,
+});
+export type Furniture = z.infer<typeof furnitureSchema>;
+
 /** A name for a space. The space itself is whatever the walls enclose around `anchor`. */
 export const roomSchema = z.object({
   id: idSchema,
@@ -136,6 +167,39 @@ export const roomSchema = z.object({
   source: sourceSchema,
 });
 export type Room = z.infer<typeof roomSchema>;
+
+const furnitureHeightSchema = lengthSchema.nullable().default(null);
+
+export const furnitureHeightsSchema = z.object({
+  bed: furnitureHeightSchema,
+  sofa: furnitureHeightSchema,
+  chair: furnitureHeightSchema,
+  table: furnitureHeightSchema,
+  cabinet: furnitureHeightSchema,
+  counter: furnitureHeightSchema,
+  appliance: furnitureHeightSchema,
+  toilet: furnitureHeightSchema,
+  basin: furnitureHeightSchema,
+  bathtub: furnitureHeightSchema,
+  shower: furnitureHeightSchema,
+  other: furnitureHeightSchema,
+} satisfies Record<FurnitureKind, typeof furnitureHeightSchema>);
+export type FurnitureHeights = z.infer<typeof furnitureHeightsSchema>;
+
+export const NO_FURNITURE_HEIGHTS: FurnitureHeights = {
+  bed: null,
+  sofa: null,
+  chair: null,
+  table: null,
+  cabinet: null,
+  counter: null,
+  appliance: null,
+  toilet: null,
+  basin: null,
+  bathtub: null,
+  shower: null,
+  other: null,
+};
 
 /** Heights are not part of a plan, so all of them start empty. */
 export const heightsSchema = z.object({
@@ -152,6 +216,8 @@ export const heightsSchema = z.object({
   stair: lengthSchema.nullable().default(null),
   /** Thickness of flights and landings. Null: stairs are solid down to the floor. */
   stair_slab: lengthSchema.nullable().default(null),
+  /** For each kind of furniture. Null: the 3D model leaves out furniture of this kind. */
+  furniture: furnitureHeightsSchema.default(NO_FURNITURE_HEIGHTS),
 });
 export type Heights = z.infer<typeof heightsSchema>;
 
@@ -193,6 +259,7 @@ export const finishesSchema = z.object({
   column: materialIdSchema,
   slab: materialIdSchema,
   stair: materialIdSchema,
+  furniture: materialIdSchema,
   roof: materialIdSchema,
 });
 export type Finishes = z.infer<typeof finishesSchema>;
@@ -205,6 +272,7 @@ export const NO_FINISHES: Finishes = {
   column: null,
   slab: null,
   stair: null,
+  furniture: null,
   roof: null,
 };
 
@@ -216,6 +284,7 @@ export const buildingModelSchema = z.object({
   openings: z.array(openingSchema).max(MODEL_LIMITS.openings),
   columns: z.array(columnSchema).max(MODEL_LIMITS.columns),
   stairs: z.array(stairSchema).max(MODEL_LIMITS.stairs),
+  furniture: z.array(furnitureSchema).max(MODEL_LIMITS.furniture).default([]),
   rooms: z.array(roomSchema).max(MODEL_LIMITS.rooms),
   /** Null: the building has no roof. */
   roof: roofSchema.nullable().default(null),
@@ -225,7 +294,7 @@ export const buildingModelSchema = z.object({
   const fail = (path: (string | number)[], message: string) =>
     context.addIssue({ code: "custom", path, message });
   const seen = new Set<string>();
-  for (const kind of ["walls", "openings", "columns", "stairs", "rooms"] as const) {
+  for (const kind of ["walls", "openings", "columns", "stairs", "furniture", "rooms"] as const) {
     for (const [index, { id }] of model[kind].entries()) {
       if (seen.has(id)) fail([kind, index, "id"], "Two elements have the same ID.");
       seen.add(id);
@@ -234,7 +303,7 @@ export const buildingModelSchema = z.object({
   const materials = new Set(model.materials.map(({ id }) => id));
   if (materials.size < model.materials.length) fail(["materials"], "Two materials have the same ID.");
   const missing = (id: string | null) => id !== null && !materials.has(id);
-  for (const kind of ["walls", "columns", "stairs"] as const) {
+  for (const kind of ["walls", "columns", "stairs", "furniture"] as const) {
     for (const [index, { material }] of model[kind].entries()) {
       if (missing(material)) fail([kind, index, "material"], "A material does not exist.");
     }
@@ -284,6 +353,9 @@ export const modelIssueCodeSchema = z.enum([
   "stair_incomplete",
   "stair_steps",
   "stair_in_wall",
+  "furniture_in_wall",
+  "furniture_height",
+  "furniture_left_out",
   "roof_incomplete",
   "roof_gable",
   "roof_form",

@@ -110,7 +110,7 @@ describe("building the 3D model", () => {
     expect(loaded.build?.events.map((event) => event.message)).toEqual([
       "Waiting to be built.",
       "Building the 3D model.",
-      "Built 5 walls, 1 opening, 0 columns, 1 floor, 0 stairs, 0 roofs.",
+      "Built 5 walls, 1 opening, 0 columns, 1 floor, 0 stairs, 0 pieces of furniture, 0 roofs.",
     ]);
     expect(loaded.solid).toMatchObject({ revision: 1, summary: SOLID });
     expect(loaded.job).toMatchObject({ type: "detect", status: "succeeded" });

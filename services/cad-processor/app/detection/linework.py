@@ -15,6 +15,7 @@ from app.geometry.curves import (
     arc_point,
     arc_sweep,
     bulge_to_arc,
+    flatten_ellipse,
     flatten_polyline,
     segments,
 )
@@ -60,6 +61,8 @@ class Item:
     layer: str
     role: m.Role | None
     owner: str | None
+    #: The innermost small block, a key of `Linework.nesting`.
+    block: str | None = None
 
 
 @dataclass(slots=True)
@@ -91,6 +94,12 @@ class Ring:
     filled: bool
     item: Item
     circle: tuple[Vec, float] | None = None
+
+
+@dataclass(slots=True)
+class Curve:
+    points: list[Vec]
+    item: Item
 
 
 @dataclass(slots=True)
@@ -129,10 +138,14 @@ class Linework:
     arcs: list[ArcShape] = field(default_factory=list)
     rings: list[Ring] = field(default_factory=list)
     bands: list[Band] = field(default_factory=list)
+    #: Ellipses and splines. Only furniture is drawn with them.
+    curves: list[Curve] = field(default_factory=list)
     labels: list[Label] = field(default_factory=list)
     #: Lines that end in a point: arrow heads drawn with the width of a polyline. From wide to thin.
     tapers: list[tuple[Vec, Vec, Item]] = field(default_factory=list)
     blocks: dict[str, Block] = field(default_factory=dict)
+    #: For every small block its name, its layer and the small block around it.
+    nesting: dict[str, tuple[str, str, str | None]] = field(default_factory=dict)
 
 
 # --- Roles ---
@@ -218,6 +231,9 @@ def extract_linework(drawing: ir.DrawingIR, roles: RoleTable, unit: ir.Unit) -> 
     for entity in containers.values():
         if not isinstance(entity, ir.Insert) or context.in_dimension(entity):
             continue
+        if context.is_small(entity):
+            around = context.innermost(entity.parent)
+            result.nesting[entity.id] = (entity.block, entity.layer, around)
         if context.outermost(entity.id) == entity.id:
             result.blocks[entity.id] = Block(
                 id=entity.id,
@@ -248,7 +264,7 @@ class _Context:
     def in_dimension(self, entity: ir.Entity) -> bool:
         return any(isinstance(item, ir.Dimension) for item in self._chain(entity.parent))
 
-    def _small(self, insert: ir.Insert) -> bool:
+    def is_small(self, insert: ir.Insert) -> bool:
         if insert.extents is None:
             return True
         width = (insert.extents.max[0] - insert.extents.min[0]) * self._scale.mm_per_unit
@@ -269,15 +285,20 @@ class _Context:
             return assignment.role
         if said := self._said(insert.layer):
             return said
-        if assignment.role in ELEMENT_ROLES and self._small(insert):
+        if assignment.role in ELEMENT_ROLES and self.is_small(insert):
             return assignment.role
         layer = self._roles.layers.get(insert.layer)
         return layer.role if layer else None
 
+    def innermost(self, parent: str | None) -> str | None:
+        """The smallest block around an entity, if that is an object and not a whole plan."""
+        chain = self._chain(parent)
+        return chain[0].id if chain and self.is_small(chain[0]) else None
+
     def outermost(self, insert_id: str) -> str | None:
         """The largest block around this one that is still an object, not a whole plan."""
         insert = self._containers[insert_id]
-        small = [item for item in (insert, *self._chain(insert.parent)) if self._small(item)]
+        small = [item for item in (insert, *self._chain(insert.parent)) if self.is_small(item)]
         return small[-1].id if small else None
 
     def item(self, entity: ir.Entity) -> Item:
@@ -292,15 +313,15 @@ class _Context:
                 break
             if said:
                 continue
-            if self._small(insert) and (on_layer := self._said(insert.layer)):
+            if self.is_small(insert) and (on_layer := self._said(insert.layer)):
                 role = on_layer
                 break
             own_layer = role in ELEMENT_ROLES and entity.layer != insert.layer
-            if assignment.role in ELEMENT_ROLES and self._small(insert) and not own_layer:
+            if assignment.role in ELEMENT_ROLES and self.is_small(insert) and not own_layer:
                 role = assignment.role
                 break
         owner = self.outermost(chain[0].id) if chain else None
-        return Item(entity.id, entity.layer, role, owner)
+        return Item(entity.id, entity.layer, role, owner, self.innermost(entity.parent))
 
 
 def _add(result: Linework, entity: ir.Entity, item: Item, scale: Scale) -> None:
@@ -326,6 +347,18 @@ def _add(result: Linework, entity: ir.Entity, item: Item, scale: Scale) -> None:
                     result.rings.append(Ring([scale.to_mm(p) for p in loop], True, item))
         case ir.Solid():
             result.rings.append(Ring([scale.to_mm(p) for p in entity.coordinates], True, item))
+        case ir.Ellipse():
+            points = flatten_ellipse(
+                entity.center,
+                entity.major_axis,
+                entity.ratio,
+                entity.start_param,
+                entity.end_param,
+            )
+            result.curves.append(Curve([scale.to_mm(point) for point in points], item))
+        case ir.Spline():
+            points = entity.coordinates + (entity.coordinates[:1] if entity.closed else [])
+            result.curves.append(Curve([scale.to_mm(point) for point in points], item))
         case ir.Text():
             position = scale.to_mm(entity.position)
             result.labels.append(Label(entity.text, position, entity.height * mm, item))

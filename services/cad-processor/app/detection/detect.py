@@ -12,13 +12,14 @@ from collections.abc import Sequence
 
 import numpy as np
 import shapely
-from shapely import Point, Polygon, STRtree
+from shapely import Geometry, Point, Polygon, STRtree
 
 from app.detection.elements import (
     FoundColumn,
     find_columns,
     find_room_names,
 )
+from app.detection.furniture import FoundFurniture, find_furniture
 from app.detection.linework import (
     ArcShape,
     Band,
@@ -71,9 +72,12 @@ def detect(
 
     builder = _ModelBuilder(linework, candidates.guessed, strips, ai_items)
     model = builder.build(options.unit, walls, columns, stairs)
-    spaces = build_plan(model).spaces if model.walls else []
-    model.rooms = builder.rooms(model, [space.polygon for space in spaces])
-    issues = _unplaced_doors(linework, marks, walls) + _curved_walls(linework, settings)
+    plan = build_plan(model)
+    model.rooms = builder.rooms(model, [space.polygon for space in plan.spaces])
+    solid = builder.to_linework(plan.solid, model_origin(model))
+    furniture, too_many = _largest(find_furniture(linework, settings, solid), m.MAX_FURNITURE)
+    model.furniture = builder.furniture(furniture)
+    issues = _unplaced_doors(linework, marks, walls) + _curved_walls(linework, settings) + too_many
     report = m.DetectionReport(
         roles=roles.assignments(),
         wall_layers=candidates.wall_layers,
@@ -97,6 +101,20 @@ def _check_size(walls: Sequence[FoundWall], *others: Sequence) -> None:
             f"The drawing has more than {m.MAX_ELEMENTS} walls, openings or columns. "
             "Keep one floor plan in the file and try again.",
         )
+
+
+def _largest(
+    found: list[FoundFurniture], limit: int
+) -> tuple[list[FoundFurniture], list[m.ModelIssue]]:
+    """Rows of seats are no reason to refuse a plan."""
+    if len(found) <= limit:
+        return found, []
+    smallest = sorted((piece.outline.area for piece in found), reverse=True)[limit - 1]
+    kept = [piece for piece in found if piece.outline.area >= smallest][:limit]
+    message = (
+        f"The drawing has {len(found)} pieces of furniture. Only the {limit} largest are kept."
+    )
+    return kept, [m.ModelIssue(code="furniture_left_out", severity="warning", message=message)]
 
 
 def _ai_items(drawing: ir.DrawingIR, roles: RoleTable) -> set[str]:
@@ -422,15 +440,7 @@ class _ModelBuilder:
         )
 
     def _column(self, name: str, column: FoundColumn) -> m.Column:
-        if column.circle:
-            center, radius = column.circle
-            shape: m.PolygonShape | m.CircleShape = m.CircleShape(
-                center=self._scale.to_drawing(center), radius=self._scale.length(radius)
-            )
-        else:
-            outline = column.polygon.simplify(1.0).exterior.coords[:-1]
-            points = [self._scale.to_drawing((x, y)) for x, y in outline][:200]
-            shape = m.PolygonShape(points=points)
+        shape = self._shape(column.polygon, column.circle)
         source = self._source(column.entity_ids, 0.9 if column.named else 0.6, [column.evidence])
         return m.Column(id=name, shape=shape, source=source)
 
@@ -456,15 +466,42 @@ class _ModelBuilder:
             source=self._source(stair.entity_ids, stair.confidence, stair.evidence),
         )
 
-    def rooms(self, model: m.BuildingModel, spaces: Sequence[Polygon]) -> list[m.Room]:
-        """`spaces` are relative to the middle of the model, labels to that of the drawing."""
-        origin = model_origin(model)
+    def furniture(self, found: Sequence[FoundFurniture]) -> list[m.Furniture]:
+        return [
+            m.Furniture(
+                id=f"f{number}",
+                kind=piece.kind,
+                shape=self._shape(piece.outline, piece.circle),
+                front=piece.front,
+                source=self._source(piece.entity_ids, piece.confidence, piece.evidence),
+            )
+            for number, piece in enumerate(found, start=1)
+        ]
+
+    def _shape(
+        self, polygon: Polygon, circle: tuple[Vec, float] | None
+    ) -> m.PolygonShape | m.CircleShape:
+        if circle:
+            center, radius = circle
+            return m.CircleShape(
+                center=self._scale.to_drawing(center), radius=self._scale.length(radius)
+            )
+        tolerance = 1.0
+        outline = polygon.simplify(tolerance).exterior.coords[:-1]
+        while len(outline) > 200:
+            tolerance *= 2.0
+            outline = polygon.simplify(tolerance).exterior.coords[:-1]
+        return m.PolygonShape(points=[self._scale.to_drawing((x, y)) for x, y in outline])
+
+    def to_linework(self, shape: Geometry, origin: Vec) -> Geometry:
+        """From drawing units relative to `origin` to millimetres from the middle of the drawing."""
         mm = self._scale.mm_per_unit
-        shift = (
-            (origin[0] - self._scale.origin[0]) * mm,
-            (origin[1] - self._scale.origin[1]) * mm,
-        )
-        local = [shapely.transform(space, lambda xy: xy * mm + np.array(shift)) for space in spaces]
+        shift = np.array(origin) - np.array(self._scale.origin)
+        return shapely.transform(shape, lambda xy: (xy + shift) * mm)
+
+    def rooms(self, model: m.BuildingModel, spaces: Sequence[Polygon]) -> list[m.Room]:
+        origin = model_origin(model)
+        local = [self.to_linework(space, origin) for space in spaces]
         found = find_room_names(self._linework.labels, local)
         return [
             m.Room(

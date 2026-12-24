@@ -29,6 +29,15 @@ def with_heights(building_model: m.BuildingModel, **heights) -> m.BuildingModel:
     return building_model.model_copy(update={"heights": m.Heights(**(HEIGHTS | heights))})
 
 
+def scaled_heights(heights: m.Heights, scale: float) -> m.Heights:
+    def scaled(value):
+        if isinstance(value, dict):
+            return {name: scaled(item) for name, item in value.items()}
+        return None if value is None else value * scale
+
+    return m.Heights(**scaled(heights.model_dump()))
+
+
 def column(name, x, y, size=400.0, height=None) -> m.Column:
     half = size / 2
     points = [
@@ -366,7 +375,6 @@ def disturbed(seed: int) -> m.BuildingModel:
     def scaled(value):
         return None if value is None else value * scale
 
-    heights = {name: scaled(value) for name, value in exact.heights.model_dump().items()}
     walls = [
         item.model_copy(
             update={
@@ -394,7 +402,7 @@ def disturbed(seed: int) -> m.BuildingModel:
     return exact.model_copy(
         update={
             "unit": unit,
-            "heights": m.Heights(**heights),
+            "heights": scaled_heights(exact.heights, scale),
             "walls": walls,
             "openings": openings,
             "columns": columns,

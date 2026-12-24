@@ -4,6 +4,7 @@
  */
 import type {
   BuildingModel,
+  FurnitureKind,
   ModelDocument,
   OpeningKind,
   Resolution,
@@ -12,7 +13,7 @@ import type {
 import { ApiRequestError } from "@/lib/api";
 import { type Added, commonThickness, commonWidth, elementsOf } from "./edit";
 
-export const TOOLS = ["select", "wall", "door", "window", "opening", "column", "stair", "room"] as const;
+export const TOOLS = ["select", "wall", "door", "window", "opening", "column", "stair", "furniture", "room"] as const;
 export type Tool = (typeof TOOLS)[number];
 
 export interface ToolSettings {
@@ -21,7 +22,9 @@ export interface ToolSettings {
   /** Which edge of the wall is drawn, looking from its start to its end. */
   edge: "center" | "left" | "right";
   widths: Record<OpeningKind, number | null>;
-  columnShape: "rectangle" | "circle";
+  /** What dragging with a tool draws. */
+  shapes: Record<"column" | "furniture", "rectangle" | "circle">;
+  furniture: FurnitureKind;
 }
 
 export type SaveStatus =
@@ -90,7 +93,8 @@ export class PlanEditor {
           window: commonWidth(model, "window"),
           opening: commonWidth(model, "opening"),
         },
-        columnShape: "rectangle",
+        shapes: { column: "rectangle", furniture: "rectangle" },
+        furniture: "other",
       },
       save: { state: "saved" },
       canUndo: false,

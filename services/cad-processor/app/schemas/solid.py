@@ -10,7 +10,9 @@ from app.schemas.model import OpeningKind
 SCHEMA_VERSION = "1.1.0"
 
 ExportFormat = Literal["glb", "dae", "obj"]
-SolidKind = Literal["external_wall", "internal_wall", "wall", "column", "slab", "stair", "roof"]
+SolidKind = Literal[
+    "external_wall", "internal_wall", "wall", "column", "slab", "stair", "furniture", "roof"
+]
 
 
 class CutOpening(Model):

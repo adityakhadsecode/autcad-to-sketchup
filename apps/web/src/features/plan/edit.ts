@@ -7,7 +7,10 @@ import {
   type Column,
   type ElementSource,
   type FinishKind,
+  type Furniture,
+  type FurnitureKind,
   type Heights,
+  MODEL_LIMITS,
   MM_PER_UNIT,
   type Material,
   type Opening,
@@ -21,6 +24,7 @@ import {
   type Wall,
 } from "@planform/shared";
 import { distance } from "@/features/drawing/geometry";
+import { type FurnitureSize, resized as resizedPiece, shiftedShape, turned as turnedPiece } from "./furniture";
 import {
   type Ends,
   add,
@@ -35,7 +39,7 @@ import {
   pointAt,
   scaled,
 } from "./lines";
-import { AS_KIND, freeName, isFull, presetOf } from "./materials";
+import { AS_KIND, freeName, isFull, presetOf, withMaterial } from "./materials";
 import { turnable } from "./roof";
 import { type StairForm, type StairSize, resized, shifted, straightIn, turned, withForm } from "./stairs";
 
@@ -45,6 +49,7 @@ export type ModelElement =
   | { kind: "opening"; element: Opening }
   | { kind: "column"; element: Column }
   | { kind: "stair"; element: Stair }
+  | { kind: "furniture"; element: Furniture }
   | { kind: "room"; element: Room };
 export type ElementKind = ModelElement["kind"];
 
@@ -61,6 +66,7 @@ export function elementsOf(model: BuildingModel): ReadonlyMap<string, ModelEleme
     for (const element of model.openings) index.set(element.id, { kind: "opening", element });
     for (const element of model.columns) index.set(element.id, { kind: "column", element });
     for (const element of model.stairs) index.set(element.id, { kind: "stair", element });
+    for (const element of model.furniture) index.set(element.id, { kind: "furniture", element });
     for (const element of model.rooms) index.set(element.id, { kind: "room", element });
     indexes.set(model, index);
   }
@@ -112,7 +118,7 @@ const touched = <T extends { source: ElementSource }>(element: T): T => ({
   source: { ...element.source, method: "user", confidence: 1 },
 });
 
-type Collections = Pick<BuildingModel, "walls" | "openings" | "columns" | "stairs" | "rooms">;
+type Collections = Pick<BuildingModel, "walls" | "openings" | "columns" | "stairs" | "furniture" | "rooms">;
 
 function patch<K extends keyof Collections>(
   model: BuildingModel,
@@ -179,6 +185,23 @@ export const turnStair = (model: BuildingModel, id: string) => reshapeStair(mode
 export const resizeStair = (model: BuildingModel, id: string, size: Partial<StairSize>) =>
   reshapeStair(model, id, (stair) => resized(stair, size));
 
+export const updateFurniture = (
+  model: BuildingModel,
+  ids: ReadonlySet<string>,
+  change: Partial<Pick<Furniture, "kind" | "front" | "height">>,
+) => patch(model, "furniture", ids, change);
+
+const reshapeFurniture = (model: BuildingModel, id: string, shape: (piece: Furniture) => Partial<Furniture> | null) => {
+  const found = elementsOf(model).get(id);
+  const change = found?.kind === "furniture" && shape(found.element);
+  return change ? patch(model, "furniture", new Set([id]), change) : model;
+};
+
+export const resizeFurniture = (model: BuildingModel, id: string, size: Partial<FurnitureSize>) =>
+  reshapeFurniture(model, id, (piece) => resizedPiece(piece, size));
+
+export const turnFurniture = (model: BuildingModel, id: string) => reshapeFurniture(model, id, turnedPiece);
+
 export const updateRoom = (model: BuildingModel, id: string, change: Partial<Pick<Room, "name" | "anchor">>) =>
   patch(model, "rooms", new Set([id]), change);
 
@@ -241,13 +264,18 @@ export function updateMaterial(
 
 /** Sets the material of single elements. This says nothing about whether they were found correctly. */
 export function assignMaterial(model: BuildingModel, ids: ReadonlySet<string>, material: string | null): BuildingModel {
-  const assign = <T extends Wall | Column | Stair>(items: T[]): T[] =>
+  const assign = <T extends Wall | Column | Stair | Furniture>(items: T[]): T[] =>
     items.some((item) => ids.has(item.id) && item.material !== material)
       ? items.map((item) => (ids.has(item.id) ? { ...item, material } : item))
       : items;
-  const [walls, columns, stairs] = [assign(model.walls), assign(model.columns), assign(model.stairs)];
-  if (walls === model.walls && columns === model.columns && stairs === model.stairs) return model;
-  return { ...model, walls, columns, stairs };
+  const next = {
+    walls: assign(model.walls),
+    columns: assign(model.columns),
+    stairs: assign(model.stairs),
+    furniture: assign(model.furniture),
+  };
+  const same = (Object.keys(next) as (keyof typeof next)[]).every((key) => next[key] === model[key]);
+  return same ? model : { ...model, ...next };
 }
 
 /** Sets the material of all elements of a kind that have none of their own. */
@@ -257,7 +285,9 @@ export const setFinish = (model: BuildingModel, kind: FinishKind, material: stri
 /** Removes a material. What was made of it goes back to the material of its kind, or to none. */
 export function removeMaterial(model: BuildingModel, id: string): BuildingModel {
   const users = new Set(
-    [...model.walls, ...model.columns, ...model.stairs].filter(({ material }) => material === id).map((item) => item.id),
+    withMaterial(model)
+      .filter(({ material }) => material === id)
+      .map((item) => item.id),
   );
   const finishes = { ...model.finishes };
   for (const kind of Object.keys(finishes) as FinishKind[]) if (finishes[kind] === id) finishes[kind] = null;
@@ -283,7 +313,7 @@ export function chooseMaterial(
 /** Marks elements as checked by a person, without changing them. */
 export function approve(model: BuildingModel, ids: ReadonlySet<string>): BuildingModel {
   let result = model;
-  for (const key of ["walls", "openings", "columns", "stairs", "rooms"] as const) {
+  for (const key of ["walls", "openings", "columns", "stairs", "furniture", "rooms"] as const) {
     result = patch(result, key, ids, {});
   }
   return result;
@@ -298,6 +328,7 @@ export function remove(model: BuildingModel, ids: ReadonlySet<string>): Building
     openings: model.openings.filter((opening) => keep(opening) && !ids.has(opening.wall_id)),
     columns: model.columns.filter(keep),
     stairs: model.stairs.filter(keep),
+    furniture: model.furniture.filter(keep),
     rooms: model.rooms.filter(keep),
   };
 }
@@ -462,24 +493,18 @@ export function setWallLength(model: BuildingModel, id: string, length: number, 
   return offsetWalls(model, straightRun(model, across), beside(across, target));
 }
 
-/** Moves a column, a stair or the name of a room. */
+/** Moves a column, a stair, a piece of furniture or the name of a room. */
 export function moveElement(model: BuildingModel, id: string, by: Point): BuildingModel {
   const found = elementsOf(model).get(id);
-  const moved = (point: Point) => add(point, by);
   switch (found?.kind) {
-    case "column": {
-      const { shape } = found.element;
-      return updateColumn(model, id, {
-        shape:
-          shape.type === "circle"
-            ? { ...shape, center: moved(shape.center) }
-            : { ...shape, points: shape.points.map(moved) },
-      });
-    }
+    case "column":
+      return updateColumn(model, id, { shape: shiftedShape(found.element.shape, by) });
+    case "furniture":
+      return patch(model, "furniture", new Set([id]), { shape: shiftedShape(found.element.shape, by) });
     case "stair":
       return patch(model, "stairs", new Set([id]), shifted(found.element, by));
     case "room":
-      return updateRoom(model, id, { anchor: moved(found.element.anchor) });
+      return updateRoom(model, id, { anchor: add(found.element.anchor, by) });
     default:
       return model;
   }
@@ -585,6 +610,14 @@ export function addStair(model: BuildingModel, place: Point[]): Added | null {
   const id = newId("stair");
   const stair: Stair = { id, ...shape, step_lines: null, up: null, height: null, material: null, source: BY_USER };
   return { model: { ...model, stairs: [...model.stairs, stair] }, id };
+}
+
+/** Adds a piece of furniture. Its height and its front are not made up. */
+export function addFurniture(model: BuildingModel, shape: Furniture["shape"], kind: FurnitureKind): Added | null {
+  if (model.furniture.length >= MODEL_LIMITS.furniture) return null;
+  const id = newId("furniture");
+  const piece: Furniture = { id, kind, shape, front: null, height: null, material: null, source: BY_USER };
+  return { model: { ...model, furniture: [...model.furniture, piece] }, id };
 }
 
 export function addRoom(model: BuildingModel, name: string, anchor: Point): Added {

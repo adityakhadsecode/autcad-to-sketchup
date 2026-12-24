@@ -1,6 +1,7 @@
 /** What a person should look at before the plan is used: problems, and results that are not certain. */
 import type { BuildingModel, DetectionReport, ModelIssue, Point, Resolution } from "@planform/shared";
-import { type ModelElement, elementsOf, findWall } from "./edit";
+import { plural } from "@/lib/format";
+import { type ElementKind, type ModelElement, elementsOf, findWall } from "./edit";
 import { middle, pointAt } from "./lines";
 
 /** Below this, a result is shown as uncertain. */
@@ -24,6 +25,7 @@ export function elementCenter(model: BuildingModel, { kind, element }: ModelElem
       return wall && pointAt(wall, element.position);
     }
     case "column":
+    case "furniture":
       return element.shape.type === "circle" ? element.shape.center : center(element.shape.points);
     case "stair":
       return center(element.outline);
@@ -43,7 +45,14 @@ function placeOf(model: BuildingModel, element: ModelElement): ReviewItem["place
 }
 
 const RANK = { error: 0, warning: 1, info: 2 };
-const NOUNS = { wall: "wall", opening: "opening", column: "column", stair: "stair", room: "room name" };
+const NOUNS: Record<ElementKind, [one: string, many: string]> = {
+  wall: ["wall", "walls"],
+  opening: ["opening", "openings"],
+  column: ["column", "columns"],
+  stair: ["stair", "stairs"],
+  furniture: ["piece of furniture", "pieces of furniture"],
+  room: ["room name", "room names"],
+};
 
 /** Problems with the same message are one item with several places. */
 export function reviewItems(
@@ -76,8 +85,9 @@ export function reviewItems(
     const item: ReviewItem = items.get(key) ?? { key, severity: "info", message: "", places: [] };
     items.set(key, item);
     item.places.push(...placeOf(model, element));
-    const count = item.places.length;
-    item.message = `${count} ${NOUNS[element.kind]}${count === 1 ? " is" : "s are"} not certain. Check ${count === 1 ? "it" : "them"}.`;
+    const one = item.places.length === 1;
+    const noun = plural(item.places.length, ...NOUNS[element.kind]);
+    item.message = `${noun} ${one ? "is" : "are"} not certain. Check ${one ? "it" : "them"}.`;
   }
   return [...items.values()].sort((a, b) => RANK[a.severity] - RANK[b.severity]);
 }

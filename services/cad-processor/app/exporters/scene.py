@@ -15,6 +15,7 @@ COLORS: dict[SolidKind, tuple[int, int, int]] = {
     "column": (168, 172, 178),
     "slab": (150, 146, 140),
     "stair": (196, 178, 150),
+    "furniture": (190, 162, 126),
     "roof": (158, 104, 88),
 }
 #: Drawings at survey coordinates are moved by whole kilometres. Floors of one building drawn in

@@ -13,7 +13,7 @@ import { mergeGeometries } from "three/addons/utils/BufferGeometryUtils.js";
 import type { Box } from "./camera";
 import type { Vec3 } from "./place";
 
-/** One wall, column, floor, stair or roof. */
+/** One wall, column, floor, stair, piece of furniture or roof. */
 export interface Part {
   /** The ID of the element in the plan. Floors and roofs are not in the plan and go by their names. */
   key: string;

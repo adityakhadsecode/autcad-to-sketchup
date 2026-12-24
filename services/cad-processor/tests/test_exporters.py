@@ -10,6 +10,7 @@ import numpy as np
 import pytest
 from collada.schema import ColladaValidator
 from lxml import etree
+from shapely import box
 
 from app.exporters.dae import NAMESPACE, write_dae
 from app.exporters.files import WRITERS, write_files
@@ -19,7 +20,8 @@ from app.geometry.building import Building, build
 from app.schemas import model as m
 from app.schemas.ir import MM_PER_UNIT
 from evaluation.readers import READERS
-from tests.test_building import DIFFICULT, column, disturbed, with_heights
+from tests.test_building import DIFFICULT, column, disturbed, scaled_heights, with_heights
+from tests.test_furniture import piece
 from tests.test_plan import house, model, opening
 from tests.test_stairs import flight, stair
 
@@ -41,6 +43,8 @@ NAMES = [
     "Stair_1_flight_1",
     "Stair_1_landing_1",
     "Stair_1_flight_2",
+    "Chair_1",
+    "Basin_1",
     "Roof_1",
 ]
 
@@ -60,6 +64,10 @@ def everything(origin=(0.0, 0.0), angle=0.0) -> Building:
             flight((x + 1100, y + 2700), (x + 2500, y + 2700), width=800, risers=6),
         ]
         landing = [(100, 1700), (1100, 1700), (1100, 3100), (100, 3100)]
+        plan.furniture += [
+            piece("chair", "chair", box(x + 3500, y + 500, x + 3950, y + 950), 90.0, 900.0),
+            piece("sink", "basin", box(x + 4000, y + 2000, x + 4500, y + 2400), None, 850.0),
+        ]
         plan.stairs.append(stair(flights, [[(x + a, y + b) for a, b in landing]]))
     plan.roof = m.Roof(form="gable", pitch=30, overhang=400, thickness=200)
     return build(plan)
@@ -77,13 +85,8 @@ def in_unit(building_model: m.BuildingModel, unit: str) -> m.BuildingModel:
         )
         for item in building_model.walls
     ]
-    heights = {
-        name: None if value is None else value * scale
-        for name, value in building_model.heights.model_dump().items()
-    }
-    return building_model.model_copy(
-        update={"unit": unit, "walls": walls, "heights": m.Heights(**heights)}
-    )
+    heights = scaled_heights(building_model.heights, scale)
+    return building_model.model_copy(update={"unit": unit, "walls": walls, "heights": heights})
 
 
 # --- All formats ---
@@ -221,6 +224,7 @@ def test_every_element_is_a_component_in_its_group(tmp_path):
         "Columns": ["Column_1"],
         "Floors": ["Floor_1"],
         "Stairs": ["Stair_1_flight_1", "Stair_1_landing_1", "Stair_1_flight_2"],
+        "Furniture": ["Chair_1", "Basin_1"],
         "Roofs": ["Roof_1"],
     }
     # Definitions come before what refers to them. Blender ignores the reference otherwise.
@@ -247,6 +251,7 @@ def test_each_kind_has_a_material_in_every_format(tmp_path):
         "Column": [*COLORS["column"]],
         "Floor": [*COLORS["slab"]],
         "Stair": [*COLORS["stair"]],
+        "Furniture": [*COLORS["furniture"]],
         "Roof": [*COLORS["roof"]],
     }
     assert shown == expected
@@ -255,10 +260,10 @@ def test_each_kind_has_a_material_in_every_format(tmp_path):
         for bound in document.scene.objects("geometry")
         for part in bound.primitives()
     }
-    # The flights and landings of a stair share one material.
-    assert used == {
-        name: "Stair" if name.startswith("Stair") else name.rsplit("_", 1)[0] for name in NAMES
-    }
+    # The flights and landings of a stair share one material, and so does all furniture.
+    shared = {"Stair": "Stair", "Chair": "Furniture", "Basin": "Furniture"}
+    kinds = {name: name.rsplit("_", 1)[0] for name in NAMES}
+    assert used == {name: shared.get(name.split("_")[0], kind) for name, kind in kinds.items()}
 
     write_obj(building, tmp_path / "building.zip")
     with zipfile.ZipFile(tmp_path / "building.zip") as archive:

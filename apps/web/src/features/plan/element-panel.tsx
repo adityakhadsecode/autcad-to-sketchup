@@ -4,6 +4,7 @@ import {
   type BuildingModel,
   type Column,
   type FinishKind,
+  type Furniture,
   type Opening,
   type OpeningKind,
   type Room,
@@ -28,13 +29,16 @@ import {
   moveElement,
   offsetWalls,
   remove,
+  resizeFurniture,
   resizeStair,
   setRoofSide,
   setStairForm,
   setSteps,
   setWallLength,
+  turnFurniture,
   turnStair,
   updateColumn,
+  updateFurniture,
   updateOpenings,
   updateRoof,
   updateRoom,
@@ -42,10 +46,12 @@ import {
   updateWalls,
 } from "./edit";
 import type { EditorState, PlanEditor } from "./editor";
+import { alike, canResize, frontEdge, frontsOf, hasFront, sizeOf } from "./furniture";
+import { FurnitureKindField } from "./furniture-kind-field";
 import { lengthOf } from "./lines";
 import { findMaterial, wallKind } from "./materials";
 import { MaterialSelect } from "./materials-panel";
-import { ELEMENT_NAMES, OPENING_NAMES } from "./names";
+import { ELEMENT_NAMES, FURNITURE_NAMES, OPENING_NAMES } from "./names";
 import { isUncertain } from "./review";
 import { facing, hasSides, isLow, sideAbove } from "./roof";
 import { type Edge, STAIR_FORMS, type StairForm, endsOf, sizesOf, stepSize } from "./stairs";
@@ -102,6 +108,8 @@ export function ElementPanel({ editor, state, unit, onShow }: Props) {
         <WallFields {...props} walls={items.map(({ element }) => element as Wall)} />
       ) : first.kind === "opening" ? (
         <OpeningFields {...props} openings={items.map(({ element }) => element as Opening)} />
+      ) : first.kind === "furniture" ? (
+        <FurnitureFields {...props} pieces={items.map(({ element }) => element as Furniture)} />
       ) : items.length > 1 ? null : first.kind === "column" ? (
         <ColumnFields {...props} column={first.element} />
       ) : first.kind === "stair" ? (
@@ -123,18 +131,21 @@ function titleOf(items: readonly ModelElement[]): string {
   if (first.kind === "opening") {
     return count === 1 ? OPENING_NAMES[first.element.kind] : plural(count, "opening");
   }
+  if (first.kind === "furniture" && count === 1 && first.element.kind !== "other") {
+    return FURNITURE_NAMES[first.element.kind][0];
+  }
   const [one, many] = ELEMENT_NAMES[first.kind];
   return count === 1 ? one : `${formatNumber(count)} ${many}`;
 }
 
-/** What the selected walls, columns or stairs are made of. */
+/** What the selected walls, columns, stairs or furniture are made of. */
 function MaterialField({ editor, state, items }: { editor: PlanEditor; state: EditorState; items: readonly ModelElement[] }) {
   const { model, resolution } = state;
   const kinds = new Set<FinishKind>();
   const own: (string | null)[] = [];
   for (const { kind, element } of items) {
     if (kind === "wall") kinds.add(wallKind(element, resolution));
-    else if (kind === "column" || kind === "stair") kinds.add(kind);
+    else if (kind === "column" || kind === "stair" || kind === "furniture") kinds.add(kind);
     else return null;
     own.push(element.material);
   }
@@ -683,6 +694,107 @@ function stepsLabel(place: number, count: number, sorted: boolean): string {
   if (count === 1) return "Steps";
   if (sorted && count === 2) return place ? "Steps, upper" : "Steps, lower";
   return `Steps, flight ${place + 1}`;
+}
+
+function FurnitureFields({ editor, state, unit, pieces }: FieldProps & { pieces: Furniture[] }) {
+  const { model } = state;
+  const ids = new Set(pieces.map(({ id }) => id));
+  const single = pieces.length === 1 ? pieces[0]! : null;
+  const kind = shared(pieces, (piece) => piece.kind);
+  const height = shared(pieces, (piece) => piece.height);
+  const usual = kind ? model.heights.furniture[kind] : null;
+  const same = single ? alike(model, single) : [];
+  return (
+    <>
+      <FurnitureKindField value={kind} onChange={(value) => editor.apply((base) => updateFurniture(base, ids, { kind: value }))} />
+      <LengthField
+        label="Height"
+        unit={unit}
+        value={height ?? null}
+        empty={
+          height === undefined
+            ? "Different"
+            : !kind
+              ? "As set for its kind"
+              : usual === null
+                ? "Not in the drawing"
+                : `As set (${formatNumber(usual, 3)})`
+        }
+        hint={
+          height === null && kind && usual === null
+            ? "Set it for the whole kind under Heights, or here. It is left out of the 3D model without one."
+            : undefined
+        }
+        onChange={(value) => {
+          if (value !== null || height !== undefined) {
+            editor.apply((base) => updateFurniture(base, ids, { height: value }));
+          }
+        }}
+      />
+      {single && <PieceFields editor={editor} unit={unit} piece={single} />}
+      {same.length > 1 && (
+        <Button size="sm" className="mt-1.5" onClick={() => editor.selectAll(same.map(({ id }) => id))}>
+          Select all {same.length} of this kind and size
+        </Button>
+      )}
+    </>
+  );
+}
+
+/** Size, front and place of one piece. */
+function PieceFields({ editor, unit, piece }: { editor: PlanEditor; unit: Unit; piece: Furniture }) {
+  const { id, kind, shape } = piece;
+  const { width, depth } = sizeOf(piece);
+  const fronts = frontsOf(piece);
+  const resize = (size: Parameters<typeof resizeFurniture>[2]) => editor.apply((base) => resizeFurniture(base, id, size));
+  return (
+    <>
+      {hasFront(kind) && (
+        <>
+          <ChoiceField
+            label="Front"
+            value={frontEdge(piece)}
+            options={(["left", "right", "top", "bottom"] as const).map((value) => ({ value, label: EDGE_NAMES[value] }))}
+            onChange={(edge) => {
+              const front = fronts.find((side) => side.edge === edge)!.direction;
+              editor.apply((base) => updateFurniture(base, new Set([id]), { front }));
+            }}
+          />
+          <p className="text-xs text-muted">
+            {piece.front === null
+              ? "Not known yet. Until it is, this becomes a plain block in 3D."
+              : "The side it is used from, as seen in the plan."}
+          </p>
+        </>
+      )}
+      {shape.type === "circle" ? (
+        <LengthField label="Diameter" unit={unit} value={width} onChange={(value) => value && resize({ width: value })} />
+      ) : canResize(piece) ? (
+        <>
+          <LengthField label="Width" unit={unit} value={width} onChange={(value) => value && resize({ width: value })} />
+          <LengthField label="Depth" unit={unit} value={depth} onChange={(value) => value && resize({ depth: value })} />
+        </>
+      ) : (
+        <Properties
+          entries={[
+            ["Width", formatLength(width, unit)],
+            ["Depth", formatLength(depth, unit)],
+          ]}
+        />
+      )}
+      {shape.type === "polygon" && (
+        <Button size="sm" className="my-1" onClick={() => editor.apply((base) => turnFurniture(base, id))}>
+          Turn by 90°
+        </Button>
+      )}
+      <MoveFields
+        editor={editor}
+        unit={unit}
+        hint="Along the axes of the drawing. Y goes up in the plan."
+        moves={axisMoves(id)}
+      />
+    </>
+  );
 }
 
 /** Buttons that move an element along the axes of the drawing. */

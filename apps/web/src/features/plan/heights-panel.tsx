@@ -1,11 +1,12 @@
 "use client";
 
-import type { Heights, MissingHeight, Unit } from "@planform/shared";
+import { type Heights, type MissingHeight, type Unit, furnitureKindSchema } from "@planform/shared";
 import { LengthField } from "@/components/fields";
 import { Section } from "@/features/drawing/section";
 import { plural } from "@/lib/format";
 import { setHeights } from "./edit";
 import type { EditorState, PlanEditor } from "./editor";
+import { FURNITURE_NAMES } from "./names";
 
 interface HeightField {
   key: MissingHeight["height"];
@@ -25,7 +26,7 @@ const FIELDS: HeightField[] = [
 
 /** Heights for the whole storey. Nothing is filled in, because a plan does not show them. */
 export function HeightsPanel({ editor, state, unit }: { editor: PlanEditor; state: EditorState; unit: Unit }) {
-  const { heights, openings, stairs } = state.model;
+  const { heights, openings, stairs, furniture } = state.model;
   const { window_sill: sill, window_head: head } = heights;
   const change = (values: Partial<Heights>) => editor.apply((model) => setHeights(model, values));
   // Most plans have no passages. Their field appears with the first one.
@@ -34,6 +35,9 @@ export function HeightsPanel({ editor, state, unit }: { editor: PlanEditor; stat
     const missing = heights[key] === null && state.resolution.missing.find(({ height }) => height === key);
     return missing ? `Needed for ${plural(missing.element_ids.length, noun)}.` : undefined;
   };
+  const kinds = furnitureKindSchema.options
+    .map((kind) => ({ kind, pieces: furniture.filter((piece) => piece.kind === kind) }))
+    .filter(({ kind, pieces }) => pieces.length > 0 || heights.furniture[kind] !== null);
   return (
     <Section title="Heights">
       <p className="mb-1 text-sm text-muted">
@@ -79,6 +83,28 @@ export function HeightsPanel({ editor, state, unit }: { editor: PlanEditor; stat
             hint="Thickness, optional. Without it, stairs are solid down to the floor."
             onChange={(stair_slab) => change({ stair_slab })}
           />
+        </div>
+      )}
+      {kinds.length > 0 && (
+        <div className="mt-2 border-t border-line pt-2">
+          {kinds.map(({ kind }) => (
+            <LengthField
+              key={kind}
+              label={FURNITURE_NAMES[kind][1]}
+              unit={unit}
+              value={heights.furniture[kind]}
+              empty="Not set"
+              hint={kind === "shower" ? "Of the tray, not of the screen." : undefined}
+              onChange={(value) =>
+                editor.apply((model) =>
+                  setHeights(model, { furniture: { ...model.heights.furniture, [kind]: value } }),
+                )
+              }
+            />
+          ))}
+          <p className="mt-1 text-xs text-muted">
+            Up to the highest point of each piece. Furniture without a height is left out of the 3D model.
+          </p>
         </div>
       )}
       <div className="mt-2 border-t border-line pt-2">

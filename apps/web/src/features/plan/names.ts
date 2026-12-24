@@ -1,4 +1,4 @@
-import type { OpeningKind, Role } from "@planform/shared";
+import type { FurnitureKind, OpeningKind, Role } from "@planform/shared";
 import type { ElementKind } from "./edit";
 import type { Tool } from "./editor";
 
@@ -30,10 +30,26 @@ export const OPENING_NAMES: Record<OpeningKind, string> = {
   opening: "Open passage",
 };
 
+export const FURNITURE_NAMES: Record<FurnitureKind, [one: string, many: string]> = {
+  bed: ["Bed", "Beds"],
+  sofa: ["Sofa", "Sofas"],
+  chair: ["Chair", "Chairs"],
+  table: ["Table", "Tables"],
+  cabinet: ["Cabinet", "Cabinets"],
+  counter: ["Counter", "Counters"],
+  appliance: ["Appliance", "Appliances"],
+  toilet: ["Toilet", "Toilets"],
+  basin: ["Basin", "Basins"],
+  bathtub: ["Bathtub", "Bathtubs"],
+  shower: ["Shower", "Showers"],
+  other: ["Other furniture", "Other furniture"],
+};
+
 export const ELEMENT_NAMES: Record<Exclude<ElementKind, "opening">, [one: string, many: string]> = {
   wall: ["Wall", "walls"],
   column: ["Column", "columns"],
   stair: ["Stair", "stairs"],
+  furniture: ["Furniture", "pieces of furniture"],
   room: ["Room", "rooms"],
 };
 
@@ -53,5 +69,10 @@ export const TOOL_INFO: Record<Tool, { label: string; key: string; hint: string 
   opening: { label: "Passage", key: "O", hint: "Click the wall where the middle of the passage is." },
   column: { label: "Column", key: "C", hint: "Drag from one corner to the other, or from the centre outwards." },
   stair: { label: "Stair", key: "S", hint: "Drag from one corner of the stair to the other. Then set its form and steps." },
+  furniture: {
+    label: "Furniture",
+    key: "U",
+    hint: "Drag from one corner to the other, or from the centre outwards.",
+  },
   room: { label: "Room", key: "R", hint: "Click inside a room to give it a name." },
 };

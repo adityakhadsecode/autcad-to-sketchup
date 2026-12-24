@@ -16,6 +16,7 @@ export const solidKindSchema = z.enum([
   "column",
   "slab",
   "stair",
+  "furniture",
   "roof",
 ]);
 export type SolidKind = z.infer<typeof solidKindSchema>;

@@ -17,8 +17,10 @@ from shapely import MultiPolygon, Point, Polygon, STRtree
 
 from app.geometry.axis import Axis, Vec, cluster, cross
 from app.geometry.diagnostics import plural
+from app.geometry.furniture import furniture_issues
 from app.geometry.overlay import GRID_MM, difference, differences, union
 from app.geometry.roof import RoofPlan, plan_roof
+from app.geometry.shapes import polygon_parts, shape_points, shape_polygon
 from app.geometry.stairs import stair_issues
 from app.schemas import model as m
 from app.schemas.ir import MM_PER_UNIT
@@ -61,23 +63,11 @@ class PlanGeometry:
 def model_origin(model: m.BuildingModel) -> Vec:
     """Large map coordinates would cost precision in area and intersection formulas."""
     points = [point for wall in model.walls for point in (wall.start, wall.end)]
-    points += [_shape_points(column.shape)[0] for column in model.columns]
+    points += [shape_points(column.shape)[0] for column in model.columns]
     if not points:
         return (0.0, 0.0)
     xs, ys = zip(*points, strict=True)
     return ((min(xs) + max(xs)) / 2.0, (min(ys) + max(ys)) / 2.0)
-
-
-def _shape_points(shape: m.PolygonShape | m.CircleShape) -> list[Vec]:
-    return [shape.center] if isinstance(shape, m.CircleShape) else list(shape.points)
-
-
-def column_polygon(shape: m.PolygonShape | m.CircleShape, origin: Vec) -> Polygon:
-    points = [(x - origin[0], y - origin[1]) for x, y in _shape_points(shape)]
-    if isinstance(shape, m.CircleShape):
-        return Point(points[0]).buffer(shape.radius, quad_segs=16)
-    polygon = Polygon(points)
-    return polygon if polygon.is_valid else polygon.convex_hull
 
 
 # --- Wall joints ---
@@ -246,14 +236,6 @@ def _ordered(items: Iterable[int], before: dict[int, set[int]], rank: dict) -> I
 # --- Spaces ---
 
 
-def polygon_parts(geometry) -> list[Polygon]:
-    return [
-        part
-        for part in shapely.get_parts(geometry)
-        if part.geom_type == "Polygon" and not part.is_empty
-    ]
-
-
 def _holes(solid) -> list[Polygon]:
     return [Polygon(ring) for part in polygon_parts(solid) for ring in part.interiors]
 
@@ -349,7 +331,7 @@ def build_plan(model: m.BuildingModel) -> PlanGeometry:
     mm = 1.0 / MM_PER_UNIT[model.unit]
     origin = model_origin(model)
     axes = local_axes(model, origin)
-    columns = [column_polygon(column.shape, origin) for column in model.columns]
+    columns = [shape_polygon(column.shape, origin) for column in model.columns]
     footprints, stacked = wall_footprints(axes, columns, mm)
     solid = union([*footprints, *columns], GRID_MM * mm)
     if not solid.is_empty:
@@ -458,6 +440,7 @@ def resolve(model: m.BuildingModel, plan: PlanGeometry | None = None) -> m.Resol
         *_overlap_issues(model, plan),
         *_loose_ends(model, plan, mm),
         *stair_issues(model, plan.origin, plan.solid),
+        *furniture_issues(model, plan.origin, plan.solid),
         *room_issues,
         *plan.roof_issues,
     ]
@@ -647,7 +630,7 @@ def _joint_issues(model: m.BuildingModel, plan: PlanGeometry, mm: float) -> list
     openings = [opening for opening in model.openings if opening.wall_id in places]
     if not openings:
         return []
-    columns = [column_polygon(column.shape, plan.origin) for column in model.columns]
+    columns = [shape_polygon(column.shape, plan.origin) for column in model.columns]
     tree = STRtree([*plan.footprints, *columns])
     issues = []
     for opening in openings:
@@ -697,7 +680,7 @@ def _loose_ends(model: m.BuildingModel, plan: PlanGeometry, mm: float) -> list[m
     if len(plan.axes) < 2:
         return []
     quads = [axis.quad() for axis in plan.axes]
-    columns = [column_polygon(column.shape, plan.origin) for column in model.columns]
+    columns = [shape_polygon(column.shape, plan.origin) for column in model.columns]
     tree = STRtree([*quads, *columns])
     issues = []
     for index, axis in enumerate(plan.axes):

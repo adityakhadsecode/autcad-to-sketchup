@@ -1,5 +1,5 @@
-"""The 3D model: one closed solid for each wall, column, floor and roof of a building model, and for
-each flight and landing of its stairs.
+"""The 3D model: one closed solid for each wall, column, floor, roof and piece of furniture of a
+building model, and for each flight and landing of its stairs.
 
 Heights and thicknesses come from the model. Whatever is missing there is asked for, not assumed.
 """
@@ -18,6 +18,8 @@ from app.errors import ProcessingError
 from app.geometry import roof as roofs
 from app.geometry.axis import cluster
 from app.geometry.diagnostics import plural
+from app.geometry.furniture import NAMES as FURNITURE_NAMES
+from app.geometry.furniture import furniture_layers, height_of, is_too_high
 from app.geometry.overlay import GRID_MM, difference, union
 from app.geometry.plan import (
     CRACK_MM,
@@ -26,15 +28,14 @@ from app.geometry.plan import (
     PlanGeometry,
     Vec,
     build_plan,
-    column_polygon,
     cross,
     enclosing_outlines,
     opening_span,
-    polygon_parts,
     resolve,
     wall_footprints,
     wall_height,
 )
+from app.geometry.shapes import outline_polygon, polygon_parts, shape_polygon
 from app.geometry.solid import Layer, Slope, Solid, Surface, stack
 from app.geometry.stairs import is_known, next_floor, stair_parts
 from app.schemas import model as m
@@ -59,6 +60,7 @@ KIND_NAMES: dict[SolidKind, tuple[str, str]] = {
     "column": ("Column", "Columns"),
     "slab": ("Floor", "Floors"),
     "stair": ("Stair", "Stairs"),
+    "furniture": ("Furniture", "Furniture"),
     "roof": ("Roof", "Roofs"),
 }
 HEIGHT_NAMES = {
@@ -141,7 +143,8 @@ class Materials:
     def __init__(self, model: m.BuildingModel) -> None:
         self._known = {material.id: material for material in model.materials}
         self._own = {
-            item.id: item.material for item in (*model.walls, *model.columns, *model.stairs)
+            item.id: item.material
+            for item in (*model.walls, *model.columns, *model.stairs, *model.furniture)
         }
         self._finishes = model.finishes
 
@@ -209,8 +212,9 @@ def build(model: m.BuildingModel) -> Building:
     stairs, left_out = _stairs(model, plan, materials)
     # From the bottom to the top.
     first_roof = next((i for i, item in enumerate(elements) if item.kind == "roof"), len(elements))
-    elements[first_roof:first_roof] = stairs
-    notes += left_out
+    furniture, missing = _furniture(model, plan, materials, {stair.id for stair in stairs}, mm)
+    elements[first_roof:first_roof] = [*stairs, *furniture]
+    notes += left_out + missing
     return Building(model.unit, plan.origin, elements, len(model.openings), notes)
 
 
@@ -306,6 +310,51 @@ def _stairs(
     return elements, notes
 
 
+# --- Furniture ---
+
+
+def _furniture(
+    model: m.BuildingModel,
+    plan: PlanGeometry,
+    materials: Materials,
+    built_stairs: set[str | None],
+    mm: float,
+) -> tuple[list[Element], list[str]]:
+    """What has no height is left out, and does not keep the others from being built."""
+    known = [piece for piece in model.furniture if height_of(model, piece) is not None]
+    fitting = [piece for piece in known if not is_too_high(model, piece)]
+    taken = plan.solid
+    if stairs := [stair for stair in model.stairs if stair.id in built_stairs]:
+        outlines = [outline_polygon(stair.outline, plan.origin) for stair in stairs]
+        taken = union([taken, *outlines], GRID_MM * mm)
+    elements: list[Element] = []
+    counters: dict[m.FurnitureKind, itertools.count] = defaultdict(lambda: itertools.count(1))
+    covered = failed = 0
+    layers_of = furniture_layers(model, fitting, plan.origin, taken)
+    for piece, layers in zip(fitting, layers_of, strict=True):
+        solid, problems = _solid(layers, mm)
+        if problems:
+            logger.error("invalid solid for %s: %s", piece.id, "; ".join(problems))
+            failed += 1
+        elif solid is None:
+            covered += 1
+        else:
+            name = f"{FURNITURE_NAMES[piece.kind]} {next(counters[piece.kind])}"
+            material = materials.of("furniture", piece.id)
+            elements.append(Element(piece.id, "furniture", name, solid, material=material))
+    notes = [
+        f"{plural(count, 'piece')} of furniture left out, because {reason}."
+        for count, reason in (
+            (len(model.furniture) - len(known), "the height is not set"),
+            (len(known) - len(fitting), "it would be higher than the walls"),
+            (covered, "something else covers the same place"),
+            (failed, "the outline does not give a closed solid"),
+        )
+        if count
+    ]
+    return elements, notes
+
+
 # --- Walls and columns ---
 
 
@@ -327,7 +376,7 @@ def _storey(
         )
     walls: list[list[Layer]] = [[] for _ in model.walls]
     columns: list[list[Layer]] = [[] for _ in model.columns]
-    shapes = [column_polygon(column.shape, plan.origin) for column in model.columns]
+    shapes = [shape_polygon(column.shape, plan.origin) for column in model.columns]
 
     bottom = 0.0
     for top in tops:

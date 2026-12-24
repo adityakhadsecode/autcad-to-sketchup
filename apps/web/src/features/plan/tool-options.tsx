@@ -3,6 +3,7 @@
 import type { Unit } from "@planform/shared";
 import { Choice, LengthField } from "@/components/fields";
 import type { EditorState, PlanEditor } from "./editor";
+import { FurnitureKindField } from "./furniture-kind-field";
 import { TOOL_INFO } from "./names";
 
 /** Settings and a short instruction for the active tool. */
@@ -44,16 +45,19 @@ export function ToolOptions({ editor, state, unit }: { editor: PlanEditor; state
           onChange={(width) => editor.configure({ widths: { ...settings.widths, [tool]: width } })}
         />
       )}
-      {tool === "column" && (
+      {tool === "furniture" && (
+        <FurnitureKindField value={settings.furniture} onChange={(furniture) => editor.configure({ furniture })} />
+      )}
+      {(tool === "column" || tool === "furniture") && (
         <div className="py-1">
           <Choice
-            label="Shape of the column"
-            value={settings.columnShape}
+            label={tool === "column" ? "Shape of the column" : "Shape of the piece"}
+            value={settings.shapes[tool]}
             options={[
               { value: "rectangle", label: "Rectangle" },
               { value: "circle", label: "Circle" },
             ]}
-            onChange={(columnShape) => editor.configure({ columnShape })}
+            onChange={(shape) => editor.configure({ shapes: { ...settings.shapes, [tool]: shape } })}
           />
         </div>
       )}

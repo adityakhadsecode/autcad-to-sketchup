@@ -115,6 +115,28 @@ def ellipse_point(center: Point, major: Point, ratio: float, param: float) -> Po
     )
 
 
+def flatten_ellipse(
+    center: Point,
+    major: Point,
+    ratio: float,
+    start_param: float,
+    end_param: float,
+    max_angle_deg: float = 10.0,
+) -> list[Point]:
+    """Points along an elliptical arc. For a whole ellipse, the last one is the first again."""
+    sweep = (end_param - start_param) % TAU
+    if sweep < 1e-9 or TAU - sweep < 1e-9:
+        sweep = TAU
+    steps = max(2, math.ceil(math.degrees(sweep) / max_angle_deg - 1e-6))
+    points = [
+        ellipse_point(center, major, ratio, start_param + sweep * step / steps)
+        for step in range(steps + 1)
+    ]
+    if sweep == TAU:
+        points[-1] = points[0]
+    return points
+
+
 def ellipse_extents(
     center: Point, major: Point, ratio: float, start_param: float, end_param: float
 ) -> Extents:
