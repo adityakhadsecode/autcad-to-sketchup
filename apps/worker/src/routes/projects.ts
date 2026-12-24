@@ -12,6 +12,7 @@ import { ApiError, notFound } from "../errors";
 import * as jobs from "../services/jobs";
 import { readModel, saveModel } from "../services/models";
 import * as projects from "../services/projects";
+import { openSolid } from "../services/solids";
 import { storeUpload } from "../services/uploads";
 
 const MAX_JSON_BYTES = 10_000;
@@ -51,6 +52,27 @@ function attachment(filename: string): string {
   );
   return `attachment; filename="${ascii}"; filename*=UTF-8''${encoded}`;
 }
+
+/** A generated file, which the browser may keep as long as it asks whether it is still current. */
+function generatedFile(
+  c: Context<AppContext>,
+  object: R2Object | R2ObjectBody,
+  contentType: string,
+  filename: string,
+): Response {
+  const headers = new Headers({
+    "Content-Type": contentType,
+    "Cache-Control": "private, no-cache",
+    ETag: object.httpEtag,
+  });
+  if (!("body" in object)) return new Response(null, { status: 304, headers });
+  headers.set("Content-Length", String(object.size));
+  if (c.req.query("download") !== undefined) headers.set("Content-Disposition", attachment(filename));
+  return new Response(object.body, { headers });
+}
+
+const withExtension = (filename: string, extension: string) =>
+  filename.replace(/\.[^.]+$/, "") + extension;
 
 export const projectRoutes = new Hono<AppContext>()
   .get("/", async (c) => c.json({ projects: await projects.listProjects(c.env, c.var.userId) }))
@@ -143,17 +165,21 @@ export const projectRoutes = new Hono<AppContext>()
     if (!drawing.ir_key) throw notFound("The parsed drawing");
     const object = await c.env.FILES.get(drawing.ir_key, { onlyIf: c.req.raw.headers });
     if (!object) throw notFound("The parsed drawing");
-    const headers = new Headers({
-      "Content-Type": "application/json",
-      // Revalidated on every load: parsing the drawing again replaces the document.
-      "Cache-Control": "private, no-cache",
-      ETag: object.httpEtag,
-    });
-    if (!("body" in object)) return new Response(null, { status: 304, headers });
-    headers.set("Content-Length", String(object.size));
-    if (c.req.query("download") !== undefined) {
-      const name = drawing.filename.replace(/\.[^.]+$/, "");
-      headers.set("Content-Disposition", attachment(`${name}.ir.json`));
-    }
-    return new Response((object as R2ObjectBody).body, { headers });
+    return generatedFile(c, object, "application/json", withExtension(drawing.filename, ".ir.json"));
+  })
+
+  .post("/:id/solid", async (c) => {
+    const id = c.req.param("id");
+    await jobs.startBuild(c.env, c.var.userId, id);
+    return c.json(await projects.getProject(c.env, c.var.userId, id), 202);
+  })
+
+  .get("/:id/solid", async (c) => {
+    const { object, filename } = await openSolid(
+      c.env,
+      c.var.userId,
+      c.req.param("id"),
+      c.req.raw.headers,
+    );
+    return generatedFile(c, object, "model/gltf-binary", withExtension(filename, ".glb"));
   });

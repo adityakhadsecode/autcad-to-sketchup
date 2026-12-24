@@ -54,6 +54,20 @@ export async function readModel(
   throw notFound("The building model");
 }
 
+/** The model and its revision, for a job. */
+export async function readBuildingModel(
+  env: Env,
+  drawingId: string,
+): Promise<{ revision: number; model: BuildingModel } | null> {
+  for (let attempt = 0; attempt < 2; attempt++) {
+    const row = await findModel(env, drawingId);
+    if (!row) break;
+    const file = await readFile(env, row.model_key, modelFileSchema);
+    if (file) return { revision: row.revision, model: file.model };
+  }
+  return null;
+}
+
 /** Stores a model edited by the user. The resolution always comes from the processor, never from outside. */
 export async function saveModel(
   env: Env,

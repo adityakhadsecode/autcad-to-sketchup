@@ -1,7 +1,7 @@
 /** Jobs: starting them for the user, and their state while the queue works on them. */
 import type { ErrorCode, Job, JobEvent, JobStatus, Roles, Unit } from "@planform/shared";
 import type { Env } from "../env";
-import { ApiError } from "../errors";
+import { ApiError, notFound } from "../errors";
 import { type DrawingRow, currentDrawing, now, settledUnit } from "./projects";
 
 type JobType = Job["type"];
@@ -96,9 +96,33 @@ export async function restartDetection(
   ]);
 }
 
+/** Builds the 3D model from the plan as it is saved. */
+export async function startBuild(env: Env, userId: string, projectId: string): Promise<void> {
+  const drawing = await currentDrawing(env, userId, projectId);
+  const jobId = crypto.randomUUID();
+  // The check and the insert are one statement, so two requests cannot both start a build.
+  const [created, , model] = await env.DB.batch([
+    env.DB.prepare(
+      `INSERT INTO jobs (id, drawing_id, type, status, created_at)
+       SELECT ?1, drawing_id, 'build', 'queued', ?2 FROM models
+       WHERE drawing_id = ?3 AND NOT EXISTS (
+         SELECT 1 FROM jobs WHERE drawing_id = ?3 AND status IN ('queued', 'processing'))`,
+    ).bind(jobId, now(), drawing.id),
+    eventStatement(env, jobId, "info", "Waiting to be built."),
+    env.DB.prepare("SELECT 1 FROM models WHERE drawing_id = ?").bind(drawing.id),
+  ]);
+  if (!created?.meta.changes) {
+    if (!model?.results.length) throw notFound("The building model");
+    throw new ApiError("conflict", "This drawing is already being processed.");
+  }
+  await enqueue(env, jobId);
+}
+
+/** Whether the plan is about to be replaced. Building the 3D model only reads it. */
 export async function isBusy(env: Env, drawingId: string): Promise<boolean> {
   const active = await env.DB.prepare(
-    "SELECT 1 FROM jobs WHERE drawing_id = ? AND status IN ('queued', 'processing')",
+    `SELECT 1 FROM jobs
+     WHERE drawing_id = ? AND type <> 'build' AND status IN ('queued', 'processing')`,
   )
     .bind(drawingId)
     .first();
@@ -112,12 +136,12 @@ async function assertIdle(env: Env, drawingId: string): Promise<void> {
 }
 
 /**
- * Creates a job for the current drawing of a project and queues it. `first` runs in the same
+ * Creates a job that reads the current drawing of a project and queues it. `first` runs in the same
  * transaction, and its results are returned. Without that drawing, no job is created.
  */
 export async function startJob(
   env: Env,
-  type: JobType,
+  type: Exclude<JobType, "build">,
   drawingId: string,
   first: D1PreparedStatement[] = [],
 ): Promise<D1Result[]> {
@@ -135,17 +159,19 @@ export async function startJob(
        WHERE current_drawing_id = ?`,
     ).bind(jobId, at, drawingId),
   ]);
-  if (results[first.length]?.meta.changes) {
-    try {
-      await env.JOBS.send({ job_id: jobId });
-    } catch {
-      // The file is safe. Fail the job so the user can start it again instead of waiting for nothing.
-      const message = "Processing could not be started. Try again in a moment.";
-      await failJob(env, jobId, "enqueue_failed", message);
-      throw new ApiError("enqueue_failed", message);
-    }
-  }
+  if (results[first.length]?.meta.changes) await enqueue(env, jobId);
   return results.slice(0, first.length);
+}
+
+async function enqueue(env: Env, jobId: string): Promise<void> {
+  try {
+    await env.JOBS.send({ job_id: jobId });
+  } catch {
+    // Nothing is lost. Fail the job so the user can start it again instead of waiting for nothing.
+    const message = "Processing could not be started. Try again in a moment.";
+    await failJob(env, jobId, "enqueue_failed", message);
+    throw new ApiError("enqueue_failed", message);
+  }
 }
 
 // --- Job state, used by the queue consumers ---
@@ -159,6 +185,7 @@ export interface ClaimedJob {
 const STARTED: Record<JobType, string> = {
   parse: "Reading the drawing.",
   detect: "Looking for walls, doors, windows and rooms.",
+  build: "Building the 3D model.",
 };
 
 /** Marks a job as running. Returns null when it no longer exists or has already finished. */

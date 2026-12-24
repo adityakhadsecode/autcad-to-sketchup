@@ -122,7 +122,7 @@ export async function parsed(ir = '{"entities":[]}', summary: unknown = SUMMARY)
   return new Response(ir, {
     headers: {
       "Content-Length": String(new TextEncoder().encode(ir).byteLength),
-      "X-Drawing-Summary": encodeSummary(summary),
+      "X-Summary": encodeSummary(summary),
       "X-Content-SHA256": await sha256(ir),
     },
   });
@@ -135,7 +135,7 @@ export function buildingModel(walls = 1): BuildingModel {
   return {
     schema_version: "1.0.0",
     unit: "mm",
-    heights: { wall: null, door: null, window_sill: null, window_head: null },
+    heights: { wall: null, door: null, window_sill: null, window_head: null, opening: null, slab: null },
     walls: Array.from({ length: walls }, (_, index) => ({
       id: `w${index + 1}`,
       start: [0, index * 1000],
@@ -166,7 +166,7 @@ export function buildingModel(walls = 1): BuildingModel {
   };
 }
 
-export const RESOLUTION = { walls: [], rooms: [], issues: [] };
+export const RESOLUTION = { walls: [], rooms: [], issues: [], missing: [] };
 
 export function detection(overrides: Partial<DetectionResult> = {}): DetectionResult {
   return {

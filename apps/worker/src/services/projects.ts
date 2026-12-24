@@ -8,14 +8,17 @@ import {
   type Project,
   type ProjectListItem,
   type Roles,
+  type SolidInfo,
   type Unit,
   drawingSummarySchema,
   rolesSchema,
+  solidSummarySchema,
 } from "@planform/shared";
 import type { Env } from "../env";
 import { ApiError, notFound } from "../errors";
 import type { JobRow } from "./jobs";
 import type { ModelRow } from "./models";
+import type { SolidRow } from "./solids";
 
 export const MAX_PROJECTS_PER_USER = 100;
 
@@ -87,6 +90,13 @@ function toJob(row: JobRow, events: JobEvent[]): Job {
   };
 }
 
+const toSolidInfo = (row: SolidRow): SolidInfo => ({
+  revision: row.revision,
+  size_bytes: row.size_bytes,
+  summary: solidSummarySchema.parse(JSON.parse(row.summary)),
+  created_at: row.created_at,
+});
+
 export async function findProject(env: Env, userId: string, projectId: string): Promise<ProjectRow> {
   const row = await env.DB.prepare("SELECT * FROM projects WHERE id = ? AND user_id = ?")
     .bind(projectId, userId)
@@ -124,24 +134,30 @@ export async function listProjects(env: Env, userId: string): Promise<ProjectLis
 
 export async function getProject(env: Env, userId: string, projectId: string): Promise<Project> {
   const row = await findProject(env, userId, projectId);
-  const [drawing, job, events, model] = await env.DB.batch<unknown>([
+  const events = "SELECT at, level, message FROM job_events WHERE job_id =";
+  const lastBuild = `FROM jobs WHERE drawing_id = ? AND type = 'build'
+    ORDER BY created_at DESC, rowid DESC LIMIT 1`;
+  const [drawing, job, log, model, build, buildLog, solid] = await env.DB.batch<unknown>([
     env.DB.prepare("SELECT * FROM drawings WHERE id = ?").bind(row.current_drawing_id),
     env.DB.prepare("SELECT * FROM jobs WHERE id = ?").bind(row.current_job_id),
-    env.DB.prepare("SELECT at, level, message FROM job_events WHERE job_id = ? ORDER BY id").bind(
-      row.current_job_id,
-    ),
+    env.DB.prepare(`${events} ? ORDER BY id`).bind(row.current_job_id),
     env.DB.prepare("SELECT * FROM models WHERE drawing_id = ?").bind(row.current_drawing_id),
+    env.DB.prepare(`SELECT * ${lastBuild}`).bind(row.current_drawing_id),
+    env.DB.prepare(`${events} (SELECT id ${lastBuild}) ORDER BY id`).bind(row.current_drawing_id),
+    env.DB.prepare("SELECT * FROM solids WHERE drawing_id = ?").bind(row.current_drawing_id),
   ]);
   const drawingRow = drawing?.results[0] as DrawingRow | undefined;
   const jobRow = job?.results[0] as JobRow | undefined;
   const modelRow = model?.results[0] as ModelRow | undefined;
+  const buildRow = build?.results[0] as JobRow | undefined;
+  const solidRow = solid?.results[0] as SolidRow | undefined;
   return {
     id: row.id,
     name: row.name,
     created_at: row.created_at,
     updated_at: row.updated_at,
     drawing: drawingRow ? toDrawing(drawingRow) : null,
-    job: jobRow ? toJob(jobRow, (events?.results ?? []) as JobEvent[]) : null,
+    job: jobRow ? toJob(jobRow, (log?.results ?? []) as JobEvent[]) : null,
     model: modelRow
       ? {
           revision: modelRow.revision,
@@ -149,6 +165,8 @@ export async function getProject(env: Env, userId: string, projectId: string): P
           updated_at: modelRow.updated_at,
         }
       : null,
+    build: buildRow ? toJob(buildRow, (buildLog?.results ?? []) as JobEvent[]) : null,
+    solid: solidRow ? toSolidInfo(solidRow) : null,
   };
 }
 

@@ -5,23 +5,26 @@ import {
   type DetectionResult,
   type DrawingSummary,
   type ErrorCode,
+  PROCESSOR_BUILD_PATH,
   PROCESSOR_DETECT_PATH,
   PROCESSOR_HEADERS,
   PROCESSOR_PARSE_PATH,
   PROCESSOR_RESOLVE_PATH,
   type Resolution,
+  type SolidSummary,
   detectionResultSchema,
   drawingSummarySchema,
   processorErrorSchema,
   resolutionSchema,
   signRequest,
+  solidSummarySchema,
 } from "@planform/shared";
 import type { z } from "zod";
 import type { Env } from "../env";
 import { logError } from "../errors";
 
 /** Longer than the processor's own limits, which give a more useful error. */
-const TIMEOUT_MS = { parse: 150_000, detect: 90_000, resolve: 30_000 };
+const TIMEOUT_MS = { parse: 150_000, detect: 90_000, resolve: 30_000, build: 90_000 };
 /** Someone waits for a check of an edited model, so a busy processor is tried again at once. */
 const RESOLVE_RETRY_DELAYS_MS = [300, 1000];
 
@@ -38,28 +41,33 @@ export class ProcessorFailure extends Error {
 const invalidAnswer = () =>
   new ProcessorFailure("processor_error", "The drawing service gave an invalid answer.", true);
 
-export interface ParseResult {
-  summary: DrawingSummary;
-  /** The IR document. Not buffered: it can be tens of megabytes. */
+/** An answer that is stored as it is. Not buffered: it can be tens of megabytes. */
+export interface ProcessedFile<Summary> {
+  summary: Summary;
   body: ReadableStream;
   size: number;
   sha256: string;
 }
 
+/** Turns an uploaded file into an IR document. */
 export async function parseDrawing(
   env: Env,
   source: ReadableStream,
   sha256: string,
-): Promise<ParseResult> {
+): Promise<ProcessedFile<DrawingSummary>> {
   const response = await call(env, PROCESSOR_PARSE_PATH, TIMEOUT_MS.parse, source, sha256);
-  const size = Number(response.headers.get("Content-Length"));
-  const summary = decodeSummary(response.headers.get(PROCESSOR_HEADERS.summary));
-  const digest = response.headers.get(PROCESSOR_HEADERS.contentSha256) ?? "";
-  if (!response.body || !size || !summary || !/^[0-9a-f]{64}$/.test(digest)) {
-    await response.body?.cancel();
-    throw invalidAnswer();
-  }
-  return { summary, body: response.body, size, sha256: digest };
+  return openFile(response, drawingSummarySchema);
+}
+
+/** Turns a building model into a GLB file. */
+export async function buildSolid(
+  env: Env,
+  model: BuildingModel,
+): Promise<ProcessedFile<SolidSummary>> {
+  const body = new TextEncoder().encode(JSON.stringify(model));
+  const sha256 = await digestHex(body);
+  const response = await call(env, PROCESSOR_BUILD_PATH, TIMEOUT_MS.build, body, sha256);
+  return openFile(response, solidSummarySchema);
 }
 
 export interface StoredDrawing {
@@ -154,6 +162,17 @@ async function call(
   return response;
 }
 
+async function openFile<T>(response: Response, schema: z.ZodType<T>): Promise<ProcessedFile<T>> {
+  const size = Number(response.headers.get("Content-Length"));
+  const summary = decodeSummary(response.headers.get(PROCESSOR_HEADERS.summary), schema);
+  const sha256 = response.headers.get(PROCESSOR_HEADERS.contentSha256) ?? "";
+  if (!response.body || !size || !summary || !/^[0-9a-f]{64}$/.test(sha256)) {
+    await response.body?.cancel();
+    throw invalidAnswer();
+  }
+  return { summary, body: response.body, size, sha256 };
+}
+
 async function readAnswer<T>(response: Response, schema: z.ZodType<T>): Promise<T> {
   const parsed = schema.safeParse(await response.json().catch(() => null));
   if (parsed.success) return parsed.data;
@@ -175,12 +194,12 @@ async function readFailure(response: Response): Promise<ProcessorFailure> {
   return new ProcessorFailure(code, message, retryable);
 }
 
-function decodeSummary(header: string | null): DrawingSummary | null {
+function decodeSummary<T>(header: string | null, schema: z.ZodType<T>): T | null {
   if (!header) return null;
   try {
     const binary = atob(header.replaceAll("-", "+").replaceAll("_", "/"));
     const bytes = Uint8Array.from(binary, (char) => char.charCodeAt(0));
-    return drawingSummarySchema.parse(JSON.parse(new TextDecoder().decode(bytes)));
+    return schema.parse(JSON.parse(new TextDecoder().decode(bytes)));
   } catch {
     return null;
   }

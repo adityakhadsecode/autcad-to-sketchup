@@ -4,12 +4,14 @@ import type { Env } from "../env";
 import { logError } from "../errors";
 import { claimJob, failJob, requeueJob } from "../services/jobs";
 import { ProcessorFailure } from "../services/processor";
+import { runBuild } from "./build";
 import { runDetect } from "./detect";
 import { runParse } from "./parse";
 
 /** First delivery plus `max_retries` in wrangler.jsonc. */
 export const MAX_DELIVERIES = 4;
 const RETRY_DELAYS_SECONDS = [5, 20, 60];
+const RUN = { parse: runParse, detect: runDetect, build: runBuild };
 
 export async function consumeJobs(batch: MessageBatch<JobMessage>, env: Env): Promise<void> {
   for (const message of batch.messages) await consumeJob(message, env);
@@ -31,7 +33,7 @@ async function consumeJob(message: Message<JobMessage>, env: Env): Promise<void>
   }
 
   try {
-    await (job.type === "parse" ? runParse : runDetect)(env, job);
+    await RUN[job.type](env, job);
     message.ack();
   } catch (error) {
     const failure =

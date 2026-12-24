@@ -408,7 +408,16 @@ describe("AI", () => {
 
 it("keeps old jobs and their log when the database is upgraded", async () => {
   const [first, ...later] = env.TEST_MIGRATIONS;
-  const tables = ["models", "job_events", "jobs", "drawings", "projects", "sessions", "users"];
+  const tables = [
+    "solids",
+    "models",
+    "job_events",
+    "jobs",
+    "drawings",
+    "projects",
+    "sessions",
+    "users",
+  ];
   await env.DB.batch(
     [...tables, "d1_migrations"].map((name) => env.DB.prepare(`DROP TABLE IF EXISTS ${name}`)),
   );

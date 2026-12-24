@@ -3,6 +3,7 @@ import type { Env } from "../env";
 import { type ClaimedJob, finishJob, startJob } from "../services/jobs";
 import { ProcessorFailure, parseDrawing } from "../services/processor";
 import { drawingFolder } from "../services/projects";
+import { storeStream } from "../services/files";
 
 /** Reads the uploaded file. Detection follows as soon as the unit is certain. */
 export async function runParse(env: Env, { id, drawing }: ClaimedJob): Promise<void> {
@@ -17,15 +18,7 @@ export async function runParse(env: Env, { id, drawing }: ClaimedJob): Promise<v
   const result = await parseDrawing(env, source.body, drawing.sha256);
 
   const irKey = `${drawingFolder(drawing.project_id, drawing.id)}/ir-${id}.json`;
-  const fixed = new FixedLengthStream(result.size);
-  await Promise.all([
-    // Refused by R2 when the hash is wrong. It is stored, and needed to send the document back.
-    env.FILES.put(irKey, fixed.readable, {
-      httpMetadata: { contentType: "application/json" },
-      sha256: result.sha256,
-    }),
-    result.body.pipeTo(fixed.writable),
-  ]);
+  await storeStream(env, irKey, result, "application/json");
 
   const { entity_count: entities, layer_count: layers } = result.summary;
   const message = `Read ${entities.toLocaleString("en")} objects on ${layers.toLocaleString("en")} layers.`;
