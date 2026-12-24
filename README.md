@@ -33,7 +33,7 @@ the CAD processor (8000).
 
 An AI service is optional. It explains unclear layer names, and turns requests such as "bedroom doors 90 cm wide" into
 changes that you can accept or discard. To turn it on, add the key of a DeepSeek account as `AI_API_KEY` to
-`apps/worker/.dev.vars`; see [AI service](docs/api.md#ai-service).
+`apps/worker/.dev.vars`; see [AI service](docs/api.md#ai-service), also for other providers.
 
 ## Test it
 
@@ -49,6 +49,7 @@ changes that you can accept or discard. To turn it on, add the key of a DeepSeek
 | `uv run python -m evaluation.stairs` in the same folder | Measures how well stairs and their direction are found |
 | `uv run python -m evaluation.furniture` in the same folder | Measures how well furniture, its kind and its front are found |
 | `uv run python -m evaluation.roofs` in the same folder | Measures roofs of random forms on those plans |
+| `node evaluation/requests.mjs` in `apps/worker` | Measures how well the AI understands requests about a plan. The app must be running with a key for an AI service, and it costs a little money |
 
 ## Layout
 

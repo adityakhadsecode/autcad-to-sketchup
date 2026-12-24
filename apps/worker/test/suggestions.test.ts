@@ -275,6 +275,14 @@ describe("the answer of the AI", () => {
     expect(material({ name: "Oak", color: "#000000" })).toMatchObject({ material: { name: "Oak", color: null } });
     expect(material({ name: "Blue paint", color: "#3F6EA5" })).toMatchObject({ material: { color: "#3f6ea5" } });
     expect(material(null)).toMatchObject({ material: null });
+    // The AI may leave the list empty that it does not use, but not both.
+    expect(only("", { do: "material", targets: [], kinds: ["external_wall"], material: "Brick" })).toEqual({
+      do: "material",
+      kinds: ["external_wall"],
+      material: { name: "Brick", color: null },
+    });
+    expect(only("", { do: "material", targets: [], kinds: [], material: "Brick" })).toBe("dropped");
+    expect(only("", { do: "remove", targets: [] })).toBe("dropped");
     for (const value of ["Gold", { name: "Gold" }, { name: "Gold", color: "gold" }, { name: "", color: "#ffffff" }]) {
       expect(material(value), JSON.stringify(value)).toBe("dropped");
     }

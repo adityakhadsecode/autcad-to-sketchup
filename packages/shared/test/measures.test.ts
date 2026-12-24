@@ -14,6 +14,12 @@ describe("a length", () => {
     ["4'-6\"", 1371.6],
     ["5' 4 1/2\"", 1638.3],
     ["4'-6 1/2\"", 1384.3],
+    ["80 सेमी", 800],
+    ["80 से.मी.", 800],
+    ["2.5 मीटर", 2500],
+    ["3 फ़ीट", 914.4],
+    ["3 Fu\u00df", 914.4],
+    ["1,2 me\u0300tres", 1200],
   ])("is read from %s", (text, value) => {
     expect(parseLength(text, "mm")).toBeCloseTo(value, 6);
   });
@@ -40,6 +46,9 @@ describe("the numbers in a sentence", () => {
     ["Bedroom 2: walls 150 thick", ["2", "150"]],
     ["room 5's door", ["5"]],
     ["die Wände um 5 cm dicker", ["5 cm"]],
+    ["बाथरूम का दरवाज़ा 80 सेमी चौड़ा करो", ["80 सेमी"]],
+    ["दीवार 15 से.मी. मोटी, ऊँचाई 3 मीटर", ["15 से.मी.", "3 मीटर"]],
+    ["puertas de 80 centímetros", ["80 centímetros"]],
     // "in" is only a unit where an inch makes sense.
     ["make the doors 900 in the kitchen", ["900"]],
     ["die Türen 900 in der Küche", ["900"]],

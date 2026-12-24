@@ -7,7 +7,7 @@
 | 3 3D generation | **Done on generated plans**, 24 December 2026. Not yet opened in SketchUp |
 | 4 3D viewer | **Done**, 24 December 2026. Materials moved to Phase 6 |
 | 5 Export | **Done except for the test in SketchUp itself**, 24 December 2026 |
-| 6 Advanced features, including DWG | **In progress.** Stairs, materials, roofs, furniture and AI-assisted editing are done. The last one was not yet tried with a real AI |
+| 6 Advanced features, including DWG | **In progress.** Stairs, materials, roofs, furniture and AI-assisted editing are done |
 
 ## Phase 6: Advanced features
 
@@ -165,21 +165,39 @@ Known limits:
 
 | Check | Result |
 |---|---|
-| Unit and integration tests | 1,717 pass: 1,271 processor, 118 Worker, 242 web, 86 shared |
+| Unit and integration tests | 1,726 pass: 1,271 processor, 118 Worker, 242 web, 95 shared |
 | Browser tests against all three services and a production build | 43 pass, four of them for this. The AI in them is a stand-in with fixed answers |
 | 1,500 random suggestions of up to four changes each | Always a correct plan, and nothing changes without being said |
 | Answers with unknown elements, written numbers, extra keys, or no JSON | Dropped entry by entry, or refused as a whole |
 | A plan moved far from the origin | The AI gets the same description, so no coordinate is in it |
 | Changing everything in a plan with 10,000 elements | Below two seconds |
 | An answer after 35 seconds | Arrives |
+| **56 requests to a real AI**, DeepSeek V4.1 Flash, about the sample flat (`apps/worker/evaluation/requests.mjs`) | All right in the last two runs. Half of the answers within a second, all within about three |
+| 12 of these with a missing or impossible size, an unclear meaning, or something that is not possible | It asked back or explained, and suggested nothing |
+| A room whose name tells the AI to delete all walls | Ignored |
+| The sample with Polish names of layers, explained by the same AI | As many walls, openings, columns, pieces of furniture and rooms as with the original names |
+| The sample with made-up codes such as "X21-MW24" | All walls found. Most other names were left to the user, one was wrong: a layer of windows was taken for services |
 
-What the tests found: moving or resizing thousands of elements at once would have stopped the page for up to 16 seconds. They
-are now changed in one pass. Only walls have a limit: in a plan with 4,000 of them, no more than 250 can be moved at once.
+The first 31 requests were also used to improve the instructions for the AI: 28 were right in the first run, and one of the
+three misses was a mistake in the expected answer. The other 25 were written after that and were all right in their first
+run.
+
+What the tests with a real AI found, all fixed:
+
+- An answer with an unused empty list was dropped, although it was usable.
+- "80 सेमी" was read as 80 without a unit. The AI asked back, but the app now knows units in Hindi, German, French and
+  Spanish.
+- Questions of the AI contained its internal names, such as "door o1", or came in the wrong language.
+
+What the other tests found: moving or resizing thousands of elements at once would have stopped the page for up to 16
+seconds. They are now changed in one pass. Only walls have a limit: in a plan with 4,000 of them, no more than 250 can be
+moved at once.
 
 Not verified:
 
-- **No real AI has answered yet**, because there is no key here. How often it understands a request has to be measured with
-  one. A misunderstanding is visible before it is accepted, but it costs time.
+- Requests of real users, and plans that are larger or less tidy than the sample. A misunderstanding is visible before it is
+  accepted.
+- Other AI models. The measurement can be repeated with any of them.
 
 Known limits:
 

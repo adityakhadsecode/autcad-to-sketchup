@@ -10,6 +10,8 @@ const FRACTION = String.raw`(?:(?:\d+[\s-]+)?\d+\/\d+)`;
 const FEET = String.raw`(?:'|′|ft|feet|foot)`;
 const INCHES = String.raw`(?:"|″|inches|inch|in)`;
 
+const words = (unit: Unit, list: string) => list.normalize().split(" ").map((word) => [word, unit] as const);
+
 const UNIT_WORDS = new Map<string, Unit>([
   ['"', "in"],
   ["″", "in"],
@@ -27,6 +29,12 @@ const UNIT_WORDS = new Map<string, Unit>([
       (word) => [prefix + word, (["mm", "cm", "dm", "m", "km"] as const)[index]!] as const,
     ),
   ),
+  // The signs are the same in most languages, the words are not.
+  ...words("mm", "millimètre millimètres milímetro milímetros मिमी मि.मी. मिलीमीटर"),
+  ...words("cm", "zentimeter centimètre centimètres centímetro centímetros सेमी से.मी. सेंटीमीटर"),
+  ...words("m", "mètre mètres metro metros मी मी. मीटर"),
+  ...words("in", "zoll pouce pouces pulgada pulgadas इंच इन्च"),
+  ...words("ft", "fuß fuss pied pieds pie pies फुट फ़ुट फीट फ़ीट"),
 ]);
 
 /** "1,200" is 1200 for some and 1.2 for others. */
@@ -38,7 +46,7 @@ function numberOf(text: string): number {
 }
 
 const FEET_AND_INCHES = new RegExp(`^(${DECIMAL})\\s*${FEET}\\s*-?\\s*(${FRACTION}|${DECIMAL})\\s*${INCHES}?$`);
-const LENGTH = new RegExp(`^(${FRACTION}|${DECIMAL})\\s*([a-z]+|["″'′])?$`);
+const LENGTH = new RegExp(`^(${FRACTION}|${DECIMAL})\\s*([\\p{L}\\p{M}.]+|["″'′])?$`, "u");
 
 /**
  * Reads a length: "230", "0,23 m", "9 inches", 4 1/2" or 4'-6". Without a unit it is in `unit`. Returns
@@ -46,7 +54,7 @@ const LENGTH = new RegExp(`^(${FRACTION}|${DECIMAL})\\s*([a-z]+|["″'′])?$`);
  */
 export function parseLength(text: string, unit: Unit): number | null {
   if (hasTwoMeanings(text)) return null;
-  const input = text.trim().toLowerCase().replace(",", ".");
+  const input = text.normalize().trim().toLowerCase().replace(",", ".");
   const read = (value: number, from: Unit) =>
     Number.isFinite(value) ? (value * MM_PER_UNIT[from]) / MM_PER_UNIT[unit] : null;
   const feet = FEET_AND_INCHES.exec(input);
@@ -77,6 +85,7 @@ export function parseSlope(text: string): number | null {
 const ANY_UNIT = [...UNIT_WORDS.keys()]
   .filter((word) => word !== "in")
   .sort((a, b) => b.length - a.length)
+  .map((word) => word.replaceAll(".", "\\."))
   .join("|");
 /** "900 in the kitchen" is not about inches, "9 in thick" is. */
 const AFTER_INCHES =
@@ -96,13 +105,13 @@ const MEASURE = new RegExp(
       `(?:\\d{1,3}(?:,\\d{3})+(?:\\.\\d+)?|${DECIMAL})`,
     ].join("|") +
     // Not the "2" of "2nd", and not the "12 m" of "12 m²".
-    String.raw`)(?![\p{L}\d²³])`,
+    String.raw`)(?![\p{L}\p{M}\d²³])`,
   "giu",
 );
 
 /** All numbers in a sentence, each with its unit. Every one can be given to `parseLength` or `parseSlope`. */
 export const measuresIn = (text: string): string[] =>
-  Array.from(text.replace(/(\d)\s*[x×]\s*(?=[\d.])/g, "$1 × ").matchAll(MEASURE), ([found]) =>
+  Array.from(text.normalize().replace(/(\d)\s*[x×]\s*(?=[\d.])/g, "$1 × ").matchAll(MEASURE), ([found]) =>
     found
       .replace(/\s*per\s?cent$/i, "%")
       .replace(/\s*degrees?$/i, "°")

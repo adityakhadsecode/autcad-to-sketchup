@@ -137,7 +137,13 @@ Optional. Any service with the chat completions API works; the default is DeepSe
 | `AI_MODEL` | `deepseek-flash` | |
 | `AI_LIMIT` | 10 in 60 seconds | Rate limit binding in `wrangler.jsonc`, for each user and each Cloudflare location. Only for changes in words |
 
-Set the key with `npx wrangler secret put AI_API_KEY` in `apps/worker`, or in `.dev.vars` for local use.
+Set the key with `npx wrangler secret put AI_API_KEY` in `apps/worker`, or in `.dev.vars` for local use. The other settings
+can be changed in `wrangler.jsonc`, or for local use in `.dev.vars` as well. For another provider, set all three: its
+address without `/chat/completions`, such as `https://models.jarvislabs.net/v1`, the name of a model that it offers, and a
+key of it.
+
+To compare models, start the app with one and run `node evaluation/requests.mjs` in `apps/worker`. It asks 56 questions with
+known answers about the sample flat, which costs a little money, and lists every answer that is not right.
 
 ### Names of layers and blocks
 

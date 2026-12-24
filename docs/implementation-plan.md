@@ -68,7 +68,7 @@ One feature at a time, each finished with tests and documentation before the nex
 3. **Roofs** (done): flat, one slope, gable and hip over any outline. Chosen in the plan, built in 3D and exported.
 4. **Furniture** (done): outline, kind and front found in the drawing, corrected in the plan, built in 3D as simple forms.
 5. **More elements and better recognition**, such as curved walls. Worth most with real drawings to measure on.
-6. **AI-assisted editing** (done, not yet tried with a real AI): the AI proposes changes to the plan, which are checked
+6. **AI-assisted editing** (done): the AI proposes changes to the plan, which are checked
    like those of a person. It picks elements and kinds of changes, and never a size.
 7. **DWG**: waits for a decision about the licence, see the risks below.
 
