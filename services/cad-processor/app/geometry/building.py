@@ -38,6 +38,12 @@ from app.schemas.solid import SolidGroup, SolidKind
 
 logger = logging.getLogger("cad_processor")
 
+#: SketchUp takes points that are closer than 0.001 inch (0.0254 mm) for one and leaves out faces
+#: that are thinner, which would leave holes. With a little to spare.
+FINEST_MM = 0.03
+#: Corners are rounded to the first of these that gives a solid without finer details. For drawings
+#: that are exact, this is always the first one, which changes nothing.
+GRIDS_MM = (GRID_MM, 0.01, 0.05, 0.1, 0.2)
 #: Every height at which walls or columns end needs its own floor plan.
 MAX_HEIGHTS = 100
 
@@ -136,13 +142,9 @@ def build(model: m.BuildingModel) -> Building:
 
     elements: list[Element] = []
     counters: dict[SolidKind, itertools.count] = defaultdict(lambda: itertools.count(1))
-    hidden = 0
+    hidden = too_fine = 0
     for element_id, kind, layers, openings in planned:
-        try:
-            solid = stack(layers, GRID_MM * mm)
-            problems = solid.problems(GRID_MM * mm) if solid else []
-        except shapely.errors.GEOSException as error:
-            solid, problems = None, [str(error)]
+        solid, problems = _solid(layers, mm)
         if problems:
             name = f"{KIND_NAMES[kind][0]} {next(counters[kind])}"
             logger.error("invalid solid for %s: %s", element_id, "; ".join(problems))
@@ -154,6 +156,7 @@ def build(model: m.BuildingModel) -> Building:
         if solid is None:
             hidden += 1
             continue
+        too_fine += solid.finest() < FINEST_MM * mm
         name = f"{KIND_NAMES[kind][0]} {next(counters[kind])}"
         elements.append(Element(element_id, kind, name, solid, openings))
     if not elements:
@@ -161,11 +164,37 @@ def build(model: m.BuildingModel) -> Building:
 
     if hidden:
         notes.append(f"{plural(hidden, 'element')} left out, because others cover the same place.")
+    if too_fine:
+        notes.append(
+            f"{plural(too_fine, 'element')} with details that are too fine for SketchUp. "
+            "Look for missing faces after the import."
+        )
     if model.openings:
         notes.append("Doors and windows are openings, without leaves, frames or glass.")
     if model.stairs:
         notes.append(f"{plural(len(model.stairs), 'stair')} left out. Stairs are not built yet.")
     return Building(model.unit, plan.origin, elements, len(model.openings), notes)
+
+
+def _solid(layers: list[Layer], mm: float) -> tuple[Solid | None, list[str]]:
+    """The solid made of these layers, or what is wrong. Neither if there is nothing left."""
+    best: Solid | None = None
+    problems: list[str] = []
+    for grid in GRIDS_MM:
+        try:
+            solid = stack(layers, grid * mm)
+            found = solid.problems() if solid else []
+        except shapely.errors.GEOSException as error:
+            solid, found = None, [str(error)]
+        if solid is None and not found and grid == GRID_MM:
+            return None, []
+        if found:
+            problems = problems or found
+        elif solid and (best is None or solid.finest() > best.finest()):
+            best = solid
+            if best.finest() >= FINEST_MM * mm:
+                break
+    return best, [] if best else problems
 
 
 def _require_complete(model: m.BuildingModel, resolution: m.Resolution) -> None:

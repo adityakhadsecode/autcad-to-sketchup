@@ -56,12 +56,14 @@ class Solid:
     face_of: np.ndarray
     #: What the layers add up to, independent of the surface.
     expected_volume: float
+    #: What corners were rounded to.
+    grid: float
     volume: float = field(init=False)
 
     def __post_init__(self) -> None:
         self.volume = _enclosed_volume(self.vertices, self.triangles)
 
-    def problems(self, grid: float) -> list[str]:
+    def problems(self) -> list[str]:
         """What is wrong with the surface. Empty for a closed solid of the right size."""
         found = []
         edges = np.concatenate([self.triangles[:, [i, (i + 1) % 3]] for i in range(3)])
@@ -78,10 +80,20 @@ class Solid:
         if any(self._is_avoidable(index) for index in np.flatnonzero(doubled == 0.0)):
             found.append("a triangle has no area")
         # Rounding moves the surface by less than one grid step, and points left out by up to four.
-        allowed = 5.0 * grid * doubled.sum() / 2.0 + 1e-9 * abs(self.expected_volume)
+        allowed = 5.0 * self.grid * doubled.sum() / 2.0 + 1e-9 * abs(self.expected_volume)
         if not abs(self.volume - self.expected_volume) <= allowed:
             found.append(f"the volume is {self.volume:g} instead of {self.expected_volume:g}")
         return found
+
+    def finest(self) -> float:
+        """The length of the shortest edge, or the height of the lowest triangle if that is less."""
+        corners = self.vertices[self.triangles]
+        sides = np.linalg.norm(corners - np.roll(corners, -1, axis=1), axis=2)
+        doubled = np.linalg.norm(
+            np.cross(corners[:, 1] - corners[:, 0], corners[:, 2] - corners[:, 0]), axis=1
+        )
+        longest = np.maximum(sides.max(axis=1), np.finfo(float).tiny)
+        return float(min(sides.min(), (doubled / longest).min()))
 
     def _is_avoidable(self, flat: int) -> bool:
         """Whether the face could have been divided without this triangle, which is only a line.
@@ -423,6 +435,7 @@ def _assemble(
         triangles=np.array(triangles, dtype=np.int64),
         face_of=np.array(face_of, dtype=np.int64),
         expected_volume=expected_volume,
+        grid=grid,
     )
 
 

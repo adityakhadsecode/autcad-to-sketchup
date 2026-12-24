@@ -21,7 +21,7 @@ def mesh(solid: Solid) -> trimesh.Trimesh:
 
 
 def assert_sound(solid: Solid) -> None:
-    assert solid.problems(GRID) == []
+    assert solid.problems() == []
     built = mesh(solid)
     assert built.is_watertight
     assert built.is_winding_consistent
@@ -103,7 +103,7 @@ def test_broken_solids_are_noticed():
         solid = stack([Layer(0, 3000, box(0, 0, 4000, 200))], GRID)
         for name, value in changes.items():
             setattr(solid, name, value(solid))
-        return solid.problems(GRID)
+        return solid.problems()
 
     assert broken() == []
     assert broken(
@@ -140,7 +140,7 @@ def test_island_that_touches_the_edge_of_its_hole():
         ]
     )
     solid = stack([Layer(0, 1, area)], GRID)
-    assert solid.problems(GRID) == []
+    assert solid.problems() == []
     assert mesh(solid).volume == pytest.approx(area.area)
 
 
@@ -170,7 +170,7 @@ def test_areas_that_touch_in_points_are_closed_too(seed):
     angle = rng.choice([0, 0, 17.3, 45, rng.uniform(0, 360)])
     layers = [Layer(100 * i, 100 * i + 100, squares(rng, angle)) for i in range(rng.randint(1, 4))]
     solid = stack(layers, GRID)
-    assert solid.problems(GRID) == []
+    assert solid.problems() == []
     inside_matches(rng, mesh(solid), layers)
     # The edges of the faces fit together as well, not only those of the triangles.
     edges = Counter(
@@ -208,7 +208,7 @@ def test_random_layers_are_always_closed(seed):
     if solid is None:
         assert sum(layer.volume for layer in layers) == 0
         return
-    assert solid.problems(GRID) == []
+    assert solid.problems() == []
     built = mesh(solid)
     assert built.is_winding_consistent
     assert built.volume == pytest.approx(sum(layer.volume for layer in layers), rel=1e-6)
@@ -236,7 +236,7 @@ def test_layers_that_almost_fit_are_closed_too(seed, noise):
     if area.is_empty:
         return
     solid = stack(layers, GRID)
-    assert solid.problems(GRID) == []
+    assert solid.problems() == []
     assert solid.volume == pytest.approx(sum(layer.volume for layer in layers), rel=1e-5)
     assert mesh(solid).is_winding_consistent
 
