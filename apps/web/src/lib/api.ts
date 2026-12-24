@@ -143,9 +143,13 @@ export const api = {
   saveModel: (id: string, revision: number, model: BuildingModel): Promise<SavedModel> =>
     requestJson(`/projects/${id}/model`, savedModelSchema, json("PUT", { revision, model })),
 
+  buildSolid: (id: string): Promise<Project> =>
+    requestJson(`/projects/${id}/solid`, projectSchema, { method: "POST" }),
+
   getDrawing: (id: string, signal?: AbortSignal): Promise<DrawingIR> =>
     requestJson(`/projects/${id}/drawing/ir`, drawingIrSchema, { signal }),
 };
 
 export const sourceUrl = (projectId: string) => `/api/projects/${projectId}/drawing/source`;
 export const irDownloadUrl = (projectId: string) => `/api/projects/${projectId}/drawing/ir?download`;
+export const solidDownloadUrl = (projectId: string) => `/api/projects/${projectId}/solid?download`;

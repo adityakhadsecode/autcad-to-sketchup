@@ -257,7 +257,12 @@ function OpeningFields({ editor, state, unit, openings }: FieldProps & { opening
   const sill = shared(openings, (item) => item.sill);
   const change = (values: Parameters<typeof updateOpenings>[2]) =>
     editor.apply((base) => updateOpenings(base, ids, values));
-  const usual = { door: model.heights.door, window: null, opening: null }[kind ?? "opening"];
+  const { door, opening, window_head: head } = model.heights;
+  const usual = {
+    door: door === null ? null : `As set (${formatNumber(door, 3)})`,
+    window: head === null ? null : `Up to ${formatNumber(head, 3)}`,
+    opening: opening === null ? null : `As set (${formatNumber(opening, 3)})`,
+  };
 
   return (
     <>
@@ -297,7 +302,7 @@ function OpeningFields({ editor, state, unit, openings }: FieldProps & { opening
         label={kind === "window" ? "Window height" : "Height"}
         unit={unit}
         value={height ?? null}
-        empty={height === undefined ? "Different" : usual === null ? "Not in the drawing" : `As set (${formatNumber(usual, 3)})`}
+        empty={height === undefined ? "Different" : ((kind && usual[kind]) ?? "Not in the drawing")}
         onChange={(value) => {
           if (value !== null || height !== undefined) change({ height: value });
         }}

@@ -1,3 +1,4 @@
+import { readFile } from "node:fs/promises";
 import type { BuildingModel } from "@planform/shared";
 import { type Page, expect, test } from "@playwright/test";
 import { createProject, locator, planReady } from "./support";
@@ -241,6 +242,57 @@ test("shows the drawing when the walls could not be searched for", async ({ page
   await page.unrouteAll();
   await page.getByRole("button", { name: "Try again" }).click();
   await expect(page.getByRole("contentinfo")).toContainText("8 walls", { timeout: 30_000 });
+});
+
+test("creates the 3D model once the heights are known", async ({ page }) => {
+  const { properties, check, click } = await open(page);
+  const create = properties.getByRole("button", { name: "Create 3D model" });
+  const cells = (kind: string) => properties.getByRole("row", { name: kind }).getByRole("cell");
+  await expect(create).toBeDisabled();
+  await expect(properties).toContainText("Enter the missing heights first.");
+  await expect(properties).toContainText("Needed for 5 doors.");
+  await expect(properties.getByLabel("Passages")).toHaveCount(0);
+
+  await enter(page, "Storey", "3 m");
+  await enter(page, "Doors", "3100");
+  await enter(page, "Window sills", "900");
+  await enter(page, "Window tops", "2100");
+  await enter(page, "Floor slab", "150");
+  // A door that is higher than its wall would be a mistake in the model.
+  await expect(check).toContainText("A door is higher than its wall.");
+  await expect(properties).toContainText("Solve the problems in red under “To check” first.");
+  await expect(create).toBeDisabled();
+  await enter(page, "Doors", "2100");
+  await create.click();
+
+  await expect(cells("External walls")).toHaveText(["4", "24.56 m³"], { timeout: 30_000 });
+  await expect(cells("Internal walls")).toHaveText(["4", "7.02 m³"]);
+  await expect(cells("Columns")).toHaveText(["5", "1.35 m³"]);
+  await expect(cells("Floors")).toHaveText(["1", "16.2 m³"]);
+  await expect(properties).toContainText("12 × 9 × 3.15 m");
+
+  const [download] = await Promise.all([
+    page.waitForEvent("download"),
+    properties.getByRole("link", { name: /Download GLB/ }).click(),
+  ]);
+  expect(download.suggestedFilename()).toBe("apartment.glb");
+  const file = await readFile(await download.path());
+  expect(file.subarray(0, 4).toString()).toBe("glTF");
+  const { nodes } = JSON.parse(file.subarray(20, 20 + file.readUInt32LE(12)).toString());
+  const names = nodes.map(({ name }: { name: string }) => name);
+  expect(names).toEqual(expect.arrayContaining(["External wall 4", "Internal wall 4", "Column 5", "Floor 1"]));
+
+  // A later change does not touch the file, so the page says that it is out of date.
+  await click(6557, 3000);
+  await enter(page, "Thickness", "200");
+  await expect(properties).toContainText("The plan has changed since.");
+  await saved(page);
+  await page.reload();
+  await planReady(page);
+  await expect(properties).toContainText("The plan has changed since.");
+  await properties.getByRole("button", { name: "Create again" }).click();
+  await expect(properties).not.toContainText("The plan has changed since.", { timeout: 30_000 });
+  await expect(cells("Internal walls").last()).not.toHaveText("7.02 m³");
 });
 
 test("corrects a plan on a phone", async ({ page }) => {

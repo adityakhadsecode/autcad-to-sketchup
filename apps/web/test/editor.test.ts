@@ -5,7 +5,7 @@ import { PlanEditor } from "@/features/plan/editor";
 import { ApiRequestError } from "@/lib/api";
 import { house } from "./plan";
 
-const RESOLUTION = { walls: [], rooms: [], issues: [] };
+const RESOLUTION = { walls: [], rooms: [], issues: [], missing: [] };
 const answer = (revision: number): SavedModel => ({ revision, resolution: { ...RESOLUTION } });
 
 let send: ReturnType<typeof vi.fn<(revision: number, model: BuildingModel) => Promise<SavedModel>>>;
@@ -29,7 +29,7 @@ describe("saving", () => {
     expect(send).toHaveBeenCalledTimes(1);
     expect(send.mock.calls[0]![0]).toBe(1);
     expect(send.mock.calls[0]![1].walls[0]!.thickness).toBe(400);
-    expect(editor.getState()).toMatchObject({ save: { state: "saved" }, edited: true });
+    expect(editor.getState()).toMatchObject({ save: { state: "saved" }, edited: true, revision: 2 });
     expect(editor.unsaved).toBe(false);
   });
 

@@ -34,8 +34,10 @@ export interface EditorState {
   /** What is on screen, including a drag that has not ended. */
   model: BuildingModel;
   resolution: Resolution;
-  /** The model that `resolution` was made for. */
+  /** The model that `resolution` was made for: the last one that was saved. */
   resolvedModel: BuildingModel;
+  /** Number of the last saved model. */
+  revision: number;
   selection: ReadonlySet<string>;
   tool: Tool;
   settings: ToolSettings;
@@ -62,7 +64,6 @@ export class PlanEditor {
   private committed: BuildingModel;
   private past: BuildingModel[] = [];
   private future: BuildingModel[] = [];
-  private revision: number;
   private savedModel: BuildingModel;
   private saving = false;
   private timer: ReturnType<typeof setTimeout> | undefined;
@@ -73,11 +74,11 @@ export class PlanEditor {
   ) {
     const { model, resolution, revision, edited } = document;
     this.committed = this.savedModel = model;
-    this.revision = revision;
     this.state = {
       model,
       resolution,
       resolvedModel: model,
+      revision,
       selection: NOTHING,
       tool: "select",
       settings: {
@@ -219,11 +220,10 @@ export class PlanEditor {
     this.saving = true;
     this.update({ save: { state: "saving" } });
     try {
-      const { revision, resolution } = await this.send(this.revision, model);
+      const { revision, resolution } = await this.send(this.state.revision, model);
       this.saving = false;
-      this.revision = revision;
       this.savedModel = model;
-      this.update({ resolution, resolvedModel: model });
+      this.update({ revision, resolution, resolvedModel: model });
       // More changes may have been made in the meantime.
       this.schedule(0);
     } catch (error) {

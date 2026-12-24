@@ -28,7 +28,7 @@ export const opening = (id: string, wall_id: string, position: number, fields: P
 export const model = (walls: Wall[], openings: Opening[] = []): BuildingModel => ({
   schema_version: "1.0.0",
   unit: "mm",
-  heights: { wall: null, door: null, window_sill: null, window_head: null },
+  heights: { wall: null, door: null, window_sill: null, window_head: null, opening: null, slab: null },
   walls,
   openings,
   columns: [],

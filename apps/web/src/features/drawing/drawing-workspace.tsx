@@ -15,6 +15,7 @@ import { PlanSummary, countElements } from "@/features/plan/plan-summary";
 import { type ReviewItem, elementCenter, reviewItems } from "@/features/plan/review";
 import { ReviewPanel } from "@/features/plan/review-panel";
 import { RolesPanel } from "@/features/plan/roles-panel";
+import { SolidPanel } from "@/features/plan/solid-panel";
 import { ToolOptions } from "@/features/plan/tool-options";
 import { PlanToolbar } from "@/features/plan/toolbar";
 import { usePlan } from "@/features/plan/use-plan";
@@ -248,6 +249,7 @@ export function DrawingWorkspace({ project, ir }: { project: Project; ir: Drawin
               />
               {state.selection.size === 0 && <PlanSummary model={state.model} resolution={state.resolution} />}
               <HeightsPanel editor={editor} state={state} unit={state.model.unit} />
+              <SolidPanel project={project} state={state} />
               <UnitPanel project={project} units={ir.units} edited={state.edited} />
             </>
           ) : (

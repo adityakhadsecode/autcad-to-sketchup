@@ -28,12 +28,13 @@ export const useProjects = () =>
         : false,
   });
 
-/** Polls while the drawing is being processed. */
+/** Polls while the drawing is being processed or the 3D model is being built. */
 export const useProject = (id: string) =>
   useQuery({
     queryKey: queryKeys.project(id),
     queryFn: () => api.getProject(id),
-    refetchInterval: ({ state }) => (isActive(state.data?.job ?? null) ? POLL_MS : false),
+    refetchInterval: ({ state: { data } }) =>
+      data && (isActive(data.job) || isActive(data.build)) ? POLL_MS : false,
   });
 
 /** The parsed drawing. A file always gives the same document, so it is loaded once. */
@@ -64,6 +65,8 @@ export const useConfirmUnit = (id: string) =>
 
 export const useDetectAgain = (id: string) =>
   useProjectMutation(id, (roles: Roles) => api.detectAgain(id, roles));
+
+export const useBuildSolid = (id: string) => useProjectMutation<void>(id, () => api.buildSolid(id));
 
 export const useRenameProject = (id: string) =>
   useProjectMutation(id, (name: string) => api.renameProject(id, name));
