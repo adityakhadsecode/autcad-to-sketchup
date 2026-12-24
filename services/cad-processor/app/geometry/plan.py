@@ -15,7 +15,7 @@ import numpy as np
 import shapely
 from shapely import MultiPolygon, Point, Polygon, STRtree
 
-from app.geometry.axis import Axis, Vec, cluster, cross
+from app.geometry.axis import Arc, Axis, Vec, cluster, cross, dot
 from app.geometry.diagnostics import plural
 from app.geometry.furniture import furniture_issues
 from app.geometry.overlay import GRID_MM, difference, differences, union
@@ -80,6 +80,15 @@ class _End:
     #: Direction from the joint into the wall.
     outward: Vec
     half: float
+    #: The circle of the centre line, if the wall is curved.
+    arc: Arc | None = None
+
+    def radius(self, left: bool) -> float:
+        """Of the face to the left or right, seen from the joint."""
+        assert self.arc
+        return self.arc.radius - self.arc.turn * self.half * (
+            1.0 if left == self.at_start else -1.0
+        )
 
 
 def _joint_corners(node: Vec, ends: list[_End]) -> dict[_End, tuple[list[Vec], list[Vec]]]:
@@ -100,10 +109,12 @@ def _joint_corners(node: Vec, ends: list[_End]) -> dict[_End, tuple[list[Vec], l
         corner = None
         if abs(turn) > _PARALLEL:
             along = cross((q[0] - p[0], q[1] - p[1]), second.outward) / turn
-            candidate = (p[0] + ax * along, p[1] + ay * along)
+            candidate: Vec | None = (p[0] + ax * along, p[1] + ay * along)
+            if first.arc or second.arc:
+                candidate = _curved_corner(node, (first, p), (second, q), candidate, along >= 0.0)
             # Behind the joint the faces meet at the outer tip, which can be arbitrarily far away.
-            reach = math.hypot(candidate[0] - node[0], candidate[1] - node[1])
-            if along >= 0.0 or reach <= MITRE_LIMIT * max(first.half, second.half):
+            reach = math.dist(candidate, node) if candidate else math.inf
+            if candidate and (along >= 0.0 or reach <= MITRE_LIMIT * max(first.half, second.half)):
                 corner = candidate
         if corner:
             corners[first][0].append(corner)
@@ -115,6 +126,60 @@ def _joint_corners(node: Vec, ends: list[_End]) -> dict[_End, tuple[list[Vec], l
                 # Cut-off tip: the first wall also covers the triangle between both faces.
                 corners[first][0].insert(0, q)
     return corners
+
+
+def _curved_corner(
+    node: Vec, first: tuple[_End, Vec], second: tuple[_End, Vec], straight: Vec, ahead: bool
+) -> Vec | None:
+    """Where the left face of the first wall meets the right face of the second one.
+
+    `straight` is where they would meet if both went on straight from the joint. Close to the joint
+    that is almost the place. Further away, the curves can meet much earlier or not at all.
+    """
+    (a, p), (b, q) = first, second
+    if a.arc and b.arc:
+        places = _circles_meet(a.arc.center, a.radius(True), b.arc.center, b.radius(False))
+    elif a.arc:
+        places = _line_meets(q, b.outward, a.arc.center, a.radius(True))
+    else:
+        assert b.arc
+        places = _line_meets(p, a.outward, b.arc.center, b.radius(False))
+    if math.dist(node, straight) <= MITRE_LIMIT * max(a.half, b.half):
+        return min(places, key=lambda place: math.dist(place, straight), default=None)
+    onwards = (a.outward[0] + b.outward[0], a.outward[1] + b.outward[1])
+    sign = 1.0 if ahead else -1.0
+    places = [
+        place
+        for place in places
+        if sign * dot((place[0] - node[0], place[1] - node[1]), onwards) > 0.0
+    ]
+    return min(places, key=lambda place: math.dist(place, node), default=None)
+
+
+def _line_meets(point: Vec, direction: Vec, center: Vec, radius: float) -> list[Vec]:
+    away = (point[0] - center[0], point[1] - center[1])
+    middle = -dot(away, direction)
+    left = radius**2 - cross(away, direction) ** 2
+    if left < 0.0:
+        return []
+    return [
+        (point[0] + along * direction[0], point[1] + along * direction[1])
+        for along in (middle - math.sqrt(left), middle + math.sqrt(left))
+    ]
+
+
+def _circles_meet(center: Vec, radius: float, other: Vec, other_radius: float) -> list[Vec]:
+    apart = math.dist(center, other)
+    if apart < 1e-9 * radius:
+        return []
+    along = (apart**2 + radius**2 - other_radius**2) / (2.0 * apart)
+    left = radius**2 - along**2
+    if left < 0.0:
+        return []
+    ux, uy = (other[0] - center[0]) / apart, (other[1] - center[1]) / apart
+    x, y = center[0] + along * ux, center[1] + along * uy
+    across = math.sqrt(left)
+    return [(x - across * uy, y + across * ux), (x + across * uy, y - across * ux)]
 
 
 def _outlines(axes: Sequence[Axis], join: float) -> list[Polygon]:
@@ -130,9 +195,8 @@ def _outlines(axes: Sequence[Axis], join: float) -> list[Polygon]:
         for index in group:
             axis = axes[index // 2]
             at_start = index % 2 == 0
-            dx, dy = axis.direction
-            outward = (dx, dy) if at_start else (-dx, -dy)
-            ends.append(_End(index // 2, at_start, outward, axis.half))
+            outward = axis.outward(at_end=not at_start)
+            ends.append(_End(index // 2, at_start, outward, axis.half, axis.arc))
         for end, sides in _joint_corners(node, ends).items():
             side = 0 if end.at_start else 1
             corners[end.wall][side] = sides
@@ -141,21 +205,33 @@ def _outlines(axes: Sequence[Axis], join: float) -> list[Polygon]:
     outlines = []
     for index, axis in enumerate(axes):
         start, end = corners[index]
-        ring: list[Vec] = []
+        # From the left face around the start to the right one, and back around the end.
+        first = [axis.at(0.0, axis.half), axis.at(0.0, -axis.half)]
         if start:
             left, right = start
-            ring += [*reversed(left), nodes[(index, 0)], *right]
-        else:
-            ring += [axis.at(0.0, axis.half), axis.at(0.0, -axis.half)]
+            first = [*reversed(left), nodes[(index, 0)], *right]
+        last = [axis.at(axis.length, -axis.half), axis.at(axis.length, axis.half)]
         if end:
             left, right = end
-            ring += [*reversed(left), nodes[(index, 1)], *right]
-        else:
-            ring += [axis.at(axis.length, -axis.half), axis.at(axis.length, axis.half)]
-        outline = Polygon(ring)
+            last = [*reversed(left), nodes[(index, 1)], *right]
+        outline = Polygon(
+            [
+                *first,
+                *_between(axis, first[-1], last[0], -axis.half),
+                *last,
+                *reversed(_between(axis, first[0], last[-1], axis.half)),
+            ]
+        )
         # Very short walls between wide ones can fold over themselves.
         outlines.append(outline if outline.is_valid and outline.area > 0 else axis.quad())
     return outlines
+
+
+def _between(axis: Axis, first: Vec, last: Vec, across: float) -> list[Vec]:
+    """The corners of a curved face between two corners at its ends."""
+    if axis.arc is None:
+        return []
+    return axis.between(axis.locate(first)[0], axis.locate(last)[0], across)
 
 
 def _separate(
@@ -181,7 +257,7 @@ def _separate(
         overlapping[a].add(b)
         overlapping[b].add(a)
         smaller = min(outlines[a].area, outlines[b].area)
-        if abs(cross(axes[a].direction, axes[b].direction)) < 0.1 and shared > 0.2 * smaller:
+        if shared > 0.2 * smaller and _is_along(axes[a], axes[b], outlines[a], outlines[b]):
             stacked.append((a, b))
         a_ends, b_ends = _ends_inside(axes[a], axes[b], join), _ends_inside(axes[b], axes[a], join)
         if a_ends and not b_ends:
@@ -198,6 +274,17 @@ def _separate(
             result[index] = difference(outlines[index], union(earlier, grid), grid)
         placed.add(index)
     return result, stacked
+
+
+def _is_along(axis: Axis, other: Axis, outline: Polygon, other_outline: Polygon) -> bool:
+    """Whether two walls go in the same direction where they overlap."""
+    if axis.arc is None and other.arc is None:
+        directions = (axis.direction, other.direction)
+    else:
+        middle = outline.intersection(other_outline).centroid
+        place = (middle.x, middle.y)
+        directions = tuple(line.direction_at(line.locate(place)[0]) for line in (axis, other))
+    return abs(cross(*directions)) < 0.1
 
 
 def _ends_inside(axis: Axis, other: Axis, join: float) -> bool:
@@ -304,15 +391,18 @@ def _exposures(axes: Sequence[Axis], solid, mm: float) -> list[m.Exposure | None
 
 def local_axes(model: m.BuildingModel, origin: Vec) -> list[Axis]:
     """Centre lines relative to `origin`. Walls without a thickness become hairlines."""
-    hairline = CRACK_MM / MM_PER_UNIT[model.unit] / 2.0
-    return [
-        Axis(
-            (wall.start[0] - origin[0], wall.start[1] - origin[1]),
-            (wall.end[0] - origin[0], wall.end[1] - origin[1]),
-            (wall.thickness or 0.0) / 2.0 or hairline,
-        )
-        for wall in model.walls
-    ]
+    mm = 1.0 / MM_PER_UNIT[model.unit]
+    return [wall_axis(wall, mm, origin) for wall in model.walls]
+
+
+def wall_axis(wall: m.Wall, mm: float, origin: Vec = (0.0, 0.0)) -> Axis:
+    return Axis.curved(
+        (wall.start[0] - origin[0], wall.start[1] - origin[1]),
+        (wall.end[0] - origin[0], wall.end[1] - origin[1]),
+        (wall.thickness or CRACK_MM * mm) / 2.0,
+        wall.bulge,
+        mm,
+    )
 
 
 def wall_footprints(
@@ -434,10 +524,11 @@ def resolve(model: m.BuildingModel, plan: PlanGeometry | None = None) -> m.Resol
     ]
     issues = [
         *_thickness_issues(model),
+        *_curve_issues(model, mm),
         *_opening_issues(model, mm),
         *_height_issues(model, mm),
         *_joint_issues(model, plan, mm),
-        *_overlap_issues(model, plan),
+        *_overlap_issues(model, plan, mm),
         *_loose_ends(model, plan, mm),
         *stair_issues(model, plan.origin, plan.solid),
         *furniture_issues(model, plan.origin, plan.solid),
@@ -555,6 +646,24 @@ def _thickness_issues(model: m.BuildingModel) -> list[m.ModelIssue]:
     ]
 
 
+def _curve_issues(model: m.BuildingModel, mm: float) -> list[m.ModelIssue]:
+    issues = []
+    for wall in model.walls:
+        arc = wall_axis(wall, mm).arc
+        if arc and wall.thickness and wall.thickness / 2.0 >= 0.95 * arc.radius:
+            issues.append(
+                m.ModelIssue(
+                    code="curve_too_tight",
+                    severity="error",
+                    message="A curved wall is thicker than its curve allows. Make the wall thinner "
+                    "or the curve wider.",
+                    element_ids=[wall.id],
+                    location=_middle(wall, mm),
+                )
+            )
+    return issues
+
+
 def _opening_issues(model: m.BuildingModel, mm: float) -> list[m.ModelIssue]:
     walls = {wall.id: wall for wall in model.walls}
     by_wall: dict[str, list[m.Opening]] = defaultdict(list)
@@ -578,7 +687,7 @@ def _opening_issues(model: m.BuildingModel, mm: float) -> list[m.ModelIssue]:
         else:
             by_wall[wall.id].append(opening)
     for wall_id, openings in by_wall.items():
-        axis = Axis(walls[wall_id].start, walls[wall_id].end, 0.0)
+        axis = wall_axis(walls[wall_id], mm)
         openings.sort(key=lambda opening: opening.position)
         for opening in openings:
             low = opening.position - opening.width / 2.0
@@ -618,7 +727,7 @@ def _height_issues(model: m.BuildingModel, mm: float) -> list[m.ModelIssue]:
                 severity="error",
                 message=message,
                 element_ids=[opening.id],
-                location=Axis(wall.start, wall.end, 0.0).at(opening.position),
+                location=wall_axis(wall, mm).at(opening.position),
             )
         )
     return issues
@@ -658,21 +767,22 @@ def _drawn(point: Vec, origin: Vec) -> Vec:
     return (point[0] + origin[0], point[1] + origin[1])
 
 
-def _overlap_issues(model: m.BuildingModel, plan: PlanGeometry) -> list[m.ModelIssue]:
+def _overlap_issues(model: m.BuildingModel, plan: PlanGeometry, mm: float) -> list[m.ModelIssue]:
     return [
         m.ModelIssue(
             code="walls_overlap",
             severity="warning",
             message="Two walls lie on top of each other.",
             element_ids=[model.walls[a].id, model.walls[b].id],
-            location=_middle(model.walls[min((a, b), key=lambda i: plan.axes[i].length)]),
+            location=_middle(model.walls[min((a, b), key=lambda i: plan.axes[i].length)], mm),
         )
         for a, b in plan.stacked
     ]
 
 
-def _middle(wall: m.Wall) -> Vec:
-    return ((wall.start[0] + wall.end[0]) / 2.0, (wall.start[1] + wall.end[1]) / 2.0)
+def _middle(wall: m.Wall, mm: float) -> Vec:
+    axis = wall_axis(wall, mm)
+    return axis.at(axis.length / 2.0)
 
 
 def _loose_ends(model: m.BuildingModel, plan: PlanGeometry, mm: float) -> list[m.ModelIssue]:
@@ -684,13 +794,13 @@ def _loose_ends(model: m.BuildingModel, plan: PlanGeometry, mm: float) -> list[m
     tree = STRtree([*quads, *columns])
     issues = []
     for index, axis in enumerate(plan.axes):
-        dx, dy = axis.direction
-        for point, sign in ((axis.start, -1.0), (axis.end, 1.0)):
+        for at_end, point in enumerate((axis.start, axis.end)):
             touching = tree.query(Point(point), predicate="dwithin", distance=CRACK_MM * mm)
             if any(other != index for other in touching.tolist()):
                 continue
             reach = NEAR_MISS_MM * mm
-            ahead = (point[0] + sign * dx * reach, point[1] + sign * dy * reach)
+            dx, dy = axis.outward(at_end=bool(at_end))
+            ahead = (point[0] - dx * reach, point[1] - dy * reach)
             ray = shapely.LineString([point, ahead])
             gaps = [
                 Point(point).distance(tree.geometries[other].intersection(ray))

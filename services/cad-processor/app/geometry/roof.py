@@ -5,6 +5,7 @@ overhang and thickness come from the user, and only the outline from the drawing
 the same pitch and begin at the same height, which leaves one roof for each choice of gables.
 """
 
+import itertools
 import math
 from collections.abc import Iterable, Sequence
 from dataclasses import dataclass, field
@@ -26,6 +27,9 @@ NARROW_MM = 600.0
 STEP_MM = 300.0
 #: Places in the plan that are closer together are one.
 SAME_MM = 0.01
+#: Slopes above a curved wall turn by no more than this, and their eaves stay this close to it.
+CURVED_SLOPE = math.radians(15.0)
+CURVED_EAVE_MM = 30.0
 #: Sharper corners are cut off when the outline is moved outwards.
 MITRE_LIMIT = 10.0
 #: Sides whose directions differ by less than this (in radians) are parallel.
@@ -140,7 +144,8 @@ def plan_roof(
                 "model.",
             )
         )
-    bodies = _outlines(enclosing, mm)
+    # A level or a single slope can follow a curve closely. Slopes on all sides should be few.
+    bodies = _outlines(enclosing, axes, mm, coarse=roof.form in ("gable", "hip"))
     if not bodies:
         issues.append(_issue("roof_form", "There is no roof, because no room is enclosed."))
         return None, issues
@@ -178,7 +183,9 @@ def _issue(
 # --- Outline ---
 
 
-def _outlines(enclosing: Sequence[Polygon], mm: float) -> list[Polygon]:
+def _outlines(
+    enclosing: Sequence[Polygon], axes: Sequence[Axis], mm: float, coarse: bool
+) -> list[Polygon]:
     """The building without what is too narrow to carry a roof, with straight sides."""
     narrow = NARROW_MM * mm / 2.0
     bodies = _moved(_moved(MultiPolygon(list(enclosing)), -narrow), narrow)
@@ -187,7 +194,8 @@ def _outlines(enclosing: Sequence[Polygon], mm: float) -> list[Polygon]:
     for body in _parts(bodies):
         ring = Polygon(body.exterior).simplify(mm)
         ring = shapely.orient_polygons(ring, exterior_cw=False)
-        result.append(_straightened(ring, STEP_MM * mm, NARROW_MM * mm))
+        points, curved = _curves([(x, y) for x, y in ring.exterior.coords[:-1]], axes, mm, coarse)
+        result.append(_straightened(points, curved, STEP_MM * mm, NARROW_MM * mm))
     return _parts(union(result, GRID_MM * mm)) if result else []
 
 
@@ -207,13 +215,93 @@ def _parts(area) -> list[Polygon]:
     ]
 
 
-def _straightened(outline: Polygon, step: float, narrow: float) -> Polygon:
-    """Without sides shorter than `step`.
+def _curves(
+    points: list[Vec], axes: Sequence[Axis], mm: float, coarse: bool
+) -> tuple[list[Vec], set[tuple[Vec, Vec]]]:
+    """The outline, with few sides above curved walls if it is to be coarse, and those sides."""
+    bent = [axis for axis in axes if axis.arc]
+    sides = list(zip(points, [*points[1:], points[0]], strict=True))
+    owners = [_curve_along(start, end, bent, mm) for start, end in sides]
+    if not any(owners):
+        return points, set()
+    # Begin where a curve begins or ends, so that none is cut in two.
+    first = next((i for i in range(len(sides)) if owners[i] is not owners[i - 1]), 0)
+    order = [*range(first, len(sides)), *range(first)]
+    result: list[Vec] = []
+    runs: list[tuple[int, int]] = []
+    for _, group in itertools.groupby(order, key=lambda index: id(owners[index])):
+        run = list(group)
+        owner = owners[run[0]]
+        corners = [sides[index][0] for index in run]
+        if owner:
+            if coarse:
+                corners = _few_sides(corners, sides[run[-1]][1], owner, mm)
+            runs.append((len(result), len(corners)))
+        result += corners
+    curved = {
+        (result[index], result[(index + 1) % len(result)])
+        for start, count in runs
+        for index in range(start, start + count)
+    }
+    return result, curved
+
+
+def _curve_along(start: Vec, end: Vec, bent: Sequence[Axis], mm: float) -> Axis | None:
+    """The curved wall whose face has this side as one of its flat pieces."""
+    near = 5.0 * mm
+    for axis in bent:
+        places = [axis.locate(point) for point in (start, end)]
+        if all(
+            abs(abs(across) - axis.half) <= near
+            and -4.0 * axis.half <= along <= axis.length + 4.0 * axis.half
+            for along, across in places
+        ) and abs(places[0][0] - places[1][0]) <= 2.5 * (axis.arc.step if axis.arc else 0.0):
+            return axis
+    return None
+
+
+def _few_sides(corners: list[Vec], end: Vec, axis: Axis, mm: float) -> list[Vec]:
+    """Fewer sides around a curve, all of them outside of the building or on its edge."""
+    assert axis.arc
+    x, y = axis.arc.center
+    start = corners[0]
+    radius = math.dist(start, axis.arc.center)
+    first = math.atan2(start[1] - y, start[0] - x)
+    # The building is on the left, so it bulges out where the outline runs counter-clockwise.
+    middle = corners[len(corners) // 2] if len(corners) > 1 else end
+    outwards = cross((start[0] - x, start[1] - y), (middle[0] - x, middle[1] - y)) > 0.0
+    sweep = math.atan2(end[1] - y, end[0] - x) - first
+    sweep = sweep % math.tau if outwards else -(-sweep % math.tau)
+    widest = min(CURVED_SLOPE, 2.0 * math.acos(radius / (radius + CURVED_EAVE_MM * mm)))
+    count = math.ceil(abs(sweep) / widest)
+    if count >= len(corners):
+        return corners
+    if outwards:
+        # Sides that touch the curve, instead of sides between points on it.
+        radius /= math.cos(sweep / count / 2.0)
+        turns = [(step + 0.5) / count for step in range(count)]
+    else:
+        turns = [step / count for step in range(1, count)]
+    return [
+        start,
+        *(
+            (
+                x + radius * math.cos(first + turn * sweep),
+                y + radius * math.sin(first + turn * sweep),
+            )
+            for turn in turns
+        ),
+    ]
+
+
+def _straightened(
+    points: list[Vec], curved: set[tuple[Vec, Vec]], step: float, narrow: float
+) -> Polygon:
+    """Without sides shorter than `step`, other than those of curves.
 
     The outline only grows by that, except where a part that sticks out is narrow.
     """
-    points = [(x, y) for x, y in outline.exterior.coords[:-1]]
-    done: set[tuple[Vec, Vec]] = set()
+    done = set(curved)
     while len(points) > 4:
         sides = [
             (math.dist(points[index], points[(index + 1) % len(points)]), index)
@@ -295,7 +383,8 @@ def _sides(area: Polygon, axes: Sequence[Axis], overhang: float, mm: float) -> l
                 and cross(here, _direction(end, after)) > _PARALLEL
             )
             walls = _walls_along(Axis(start, end, 0.0), axes, overhang, mm)
-            result.append(RoofSide(start, end, walls, can_be_gable=convex))
+            curved = bool(walls) and axes[walls[0]].arc is not None
+            result.append(RoofSide(start, end, walls, can_be_gable=convex and not curved))
     return result
 
 
@@ -303,6 +392,17 @@ def _walls_along(side: Axis, axes: Sequence[Axis], overhang: float, mm: float) -
     """The walls whose outer face is below this side. The longest comes first."""
     found: dict[int, float] = {}
     for index, axis in enumerate(axes):
+        if axis.arc:
+            along, across = axis.locate(side.at(side.length / 2.0))
+            inwards = side.locate(axis.at(along))[1]
+            if (
+                0.0 <= along <= axis.length
+                and inwards > 0.0
+                and abs(abs(across) - axis.half - overhang) <= (STEP_MM + 1.0) * mm
+                and abs(cross(side.direction, axis.direction_at(along))) < math.sin(CURVED_SLOPE)
+            ):
+                found[index] = side.length
+            continue
         if abs(cross(side.direction, axis.direction)) > _PARALLEL:
             continue
         (first, inwards), (last, _) = side.locate(axis.start), side.locate(axis.end)
@@ -338,15 +438,16 @@ def _slopes(
         chosen[index] = wall.roof_side == "gable" and side.can_be_gable
         if wall.roof_side == "gable" and not side.can_be_gable:
             middle = ((wall.start[0] + wall.end[0]) / 2.0, (wall.start[1] + wall.end[1]) / 2.0)
-            issues.append(
-                _issue(
-                    "roof_gable",
-                    "There is no gable above this wall, because the building goes on at a corner "
-                    "of it. The roof slopes there instead.",
-                    [wall.id],
-                    middle,
-                )
+            reason = "it is curved" if wall.bulge else "the building goes on at a corner of it"
+            issue = _issue(
+                "roof_gable",
+                f"There is no gable above this wall, because {reason}. The roof slopes there "
+                "instead.",
+                [wall.id],
+                middle,
             )
+            if issue not in issues:
+                issues.append(issue)
     near = SAME_MM * mm
     gables = {index for index, gable in chosen.items() if gable}
     found = _found(part, gables, near)

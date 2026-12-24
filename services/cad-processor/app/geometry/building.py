@@ -407,7 +407,8 @@ def _going_on(axes: list[Axis], chosen: list[int], joints: list[list[int]]) -> l
         index, side = divmod(left[0], 2)
         # As far as the outer face of a wall at a right angle, and not at all for one in line.
         longer[index][side] = max(
-            axes[other // 2].half * abs(cross(axes[index].direction, axes[other // 2].direction))
+            axes[other // 2].half
+            * abs(cross(axes[index].outward(bool(side)), axes[other // 2].outward(bool(other % 2))))
             for other in ends
             if other != left[0]
         )
@@ -415,7 +416,7 @@ def _going_on(axes: list[Axis], chosen: list[int], joints: list[list[int]]) -> l
     for index in chosen:
         axis, (before, after) = axes[index], longer[index]
         if before or after:
-            axis = Axis(axis.at(-before), axis.at(axis.length + after), axis.half)
+            axis = axis.longer(before, after)
         result.append(axis)
     return result
 

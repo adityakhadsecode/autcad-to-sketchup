@@ -86,6 +86,8 @@ class ArcShape:
     start: float
     sweep: float
     item: Item
+    #: Of a polyline with a width, else 0.
+    width: float = 0.0
 
 
 @dataclass(slots=True)
@@ -389,7 +391,8 @@ def _add_polyline(result: Linework, entity: ir.Polyline, item: Item, scale: Scal
         if bulge != 0.0 and start != end:
             center, radius, start_angle, end_angle = bulge_to_arc(first, second, bulge)
             sweep = arc_sweep(start_angle, end_angle)
-            result.arcs.append(ArcShape(center, radius, start_angle, sweep, item))
+            width = entity.width * mm if wide and entity.width else 0.0
+            result.arcs.append(ArcShape(center, radius, start_angle, sweep, item, width))
         elif wide and entity.width:
             if math.dist(first, second) <= _SAME_POINT:
                 continue

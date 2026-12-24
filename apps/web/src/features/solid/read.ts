@@ -52,16 +52,26 @@ function boxOf(geometry: BufferGeometry, position: Vector3): Box {
   return { min: vec(min), max: vec(max) };
 }
 
-/** A box between four corners in the plan, with its faces outwards or inwards. */
+/** Steps between the flat pieces of a curve turn by less than this. They are no edges, unlike the hips of a roof. */
+const CURVE_DEGREES = 16;
+const edgesOf = (geometry: BufferGeometry, kind?: SolidExtras["kind"]) =>
+  new EdgesGeometry(geometry, kind === "roof" ? undefined : CURVE_DEGREES);
+
+/** The space between two faces of a wall, with its faces outwards or inwards. See `corners` in the schema. */
 function prism({ corners, bottom, top }: NonNullable<SolidExtras["openings"]>[number]): BufferGeometry {
   const points = [bottom, top].flatMap((height) => corners.flatMap(([x, z]) => [x, height, z]));
-  const sides = [0, 1, 2, 3].flatMap((at) => {
-    const next = (at + 1) % 4;
-    return [at, next, next + 4, at, next + 4, at + 4];
+  const count = corners.length;
+  const sides = corners.flatMap((_, at) => {
+    const next = (at + 1) % count;
+    return [at, next, next + count, at, next + count, at + count];
+  });
+  const caps = corners.slice(1, count / 2).flatMap((_, at) => {
+    const [a, b, c, d] = [at, at + 1, count - 2 - at, count - 1 - at] as const;
+    return [a, c, b, a, d, c, a + count, b + count, c + count, a + count, c + count, d + count];
   });
   const geometry = new BufferGeometry();
   geometry.setAttribute("position", new BufferAttribute(new Float32Array(points), 3));
-  geometry.setIndex([...sides, 0, 2, 1, 0, 3, 2, 4, 5, 6, 4, 6, 7]);
+  geometry.setIndex([...sides, ...caps]);
   return geometry;
 }
 
@@ -91,7 +101,7 @@ export async function readSolid(file: ArrayBuffer): Promise<SolidModel> {
       name: extras.part_of ?? name,
       color: `#${object.material.color.getHexString()}`,
       geometry,
-      edges: new EdgesGeometry(geometry),
+      edges: edgesOf(geometry, extras.kind),
       position,
       box: boxOf(geometry, position),
       openings: (extras.openings ?? []).map((opening) => {
@@ -100,7 +110,7 @@ export async function readSolid(file: ArrayBuffer): Promise<SolidModel> {
           key: opening.id,
           kind: opening.kind,
           geometry: space,
-          edges: new EdgesGeometry(space),
+          edges: edgesOf(space),
           box: boxOf(space, position),
         };
       }),

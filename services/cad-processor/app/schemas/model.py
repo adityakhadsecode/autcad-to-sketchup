@@ -36,6 +36,7 @@ class Wall(Model):
     id: Id
     start: Point
     end: Point
+    bulge: Annotated[float, Field(ge=-1, le=1)] = 0.0
     thickness: Length | None
     height: Length | None = None
     classification: Literal["external", "internal"] | None = None
@@ -230,6 +231,7 @@ IssueCode = Literal[
     "room_not_enclosed",
     "door_without_wall",
     "curved_wall",
+    "curve_too_tight",
     "stair_incomplete",
     "stair_steps",
     "stair_in_wall",

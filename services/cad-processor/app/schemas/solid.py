@@ -18,7 +18,7 @@ SolidKind = Literal[
 class CutOpening(Model):
     id: str
     kind: OpeningKind
-    corners: list[tuple[float, float]] = Field(min_length=4, max_length=4)
+    corners: list[tuple[float, float]] = Field(min_length=4, max_length=1000)
     bottom: float
     top: float
 

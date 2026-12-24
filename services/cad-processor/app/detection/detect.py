@@ -14,6 +14,7 @@ import numpy as np
 import shapely
 from shapely import Geometry, LineString, Point, Polygon, STRtree
 
+from app.detection.circles import curves_in, path_of
 from app.detection.elements import (
     FoundColumn,
     find_columns,
@@ -35,7 +36,13 @@ from app.detection.linework import (
 from app.detection.marks import Mark, find_marks
 from app.detection.settings import DetectionSettings
 from app.detection.stairs import FoundStair, find_stairs
-from app.detection.strips import Strip, StripResult, Thicknesses, find_strips
+from app.detection.strips import (
+    Strip,
+    StripResult,
+    Thicknesses,
+    find_strips,
+    on_own_circles,
+)
 from app.detection.walls import FoundWall, WallBuilder
 from app.errors import ProcessingError
 from app.geometry.plan import build_plan, model_origin, resolve
@@ -65,7 +72,12 @@ def detect(
     for mark in marks:
         mark.by_ai = any(source in ai_items for source in mark.entity_ids)
     walls = WallBuilder(
-        strips.strips, [column.polygon for column in columns], marks, linework.segments, settings
+        strips.strips,
+        [column.polygon for column in columns],
+        marks,
+        linework.segments,
+        settings,
+        linework.arcs,
     ).build()
     walls = _drop_unlikely(walls, strips, candidates.guessed)
 
@@ -204,10 +216,29 @@ class _Candidates:
         self._other |= {id(segment) for mark in marks for segment in mark.symbol}
         self._other |= _nested_shapes(linework.segments)
         self._other |= _leaves(linework.segments, marks)
+        swings = {source for mark in marks if mark.swing for source in mark.entity_ids}
+        circles = [
+            ArcShape(ring.circle[0], ring.circle[1], 0.0, 360.0, ring.item)
+            for ring in linework.rings
+            if ring.circle and not ring.filled
+        ]
+        self._arcs = [
+            arc
+            for arc in (*linework.arcs, *circles)
+            if arc.item.id not in swings
+            and arc.item.id not in self._used
+            and id(arc) not in self._other
+        ]
+        self._everything += [
+            Segment(start, end, arc.item)
+            for arc in self._arcs
+            for start, end in itertools.pairwise(path_of(arc))
+        ]
         self._stairs = [stair.outline.buffer(-30.0) for stair in stairs if not stair.named]
         named = [item for item in self._all_lines() if item.item.role == "wall"]
         filled = [ring for ring in linework.rings if ring.filled and ring.item.role == "wall"]
         #: No layer or block is known to hold walls.
+        named += [arc for arc in self._arcs if arc.item.role == "wall"]
         self.guessed = not named and not filled
         self.wall_layers: list[str] = []
 
@@ -218,29 +249,37 @@ class _Candidates:
         if self.guessed:
             return self._guess()
         lines = [item for item in self._all_lines() if item.item.role == "wall"]
+        arcs = [arc for arc in self._arcs if arc.item.role == "wall"]
         rings = [
             ring
             for ring in self._linework.rings
             if ring.filled and ring.item.role in ("wall", "hatch", None)
         ]
         self.wall_layers = sorted(
-            {item.item.layer for item in lines}
+            {item.item.layer for item in (*lines, *arcs)}
             | {ring.item.layer for ring in rings if ring.item.role == "wall"}
         )
-        found = self._find(lines, rings)
+        found = self._find(lines, rings, arcs)
         if self._paired(found) < 0.3:
             # Walls drawn as filled areas without outline.
-            outlined = self._find(lines + _outlines(rings), rings)
+            outlined = self._find(lines + _outlines(rings), rings, arcs)
             if self._paired(outlined) >= 0.3:
                 return outlined
         if self._paired(found) < 0.3 and not any(strip.kind == "band" for strip in found.strips):
             return _single_lines(found)
         return found
 
-    def _find(self, lines: Sequence[Segment | Band], rings: Sequence[Ring]) -> StripResult:
+    def _find(
+        self,
+        lines: Sequence[Segment | Band],
+        rings: Sequence[Ring],
+        arcs: Sequence[ArcShape] = (),
+    ) -> StripResult:
         segments = [item for item in lines if isinstance(item, Segment)]
         bands = [item for item in lines if isinstance(item, Band)]
-        return find_strips(segments, bands, rings, self._columns, self._settings)
+        more, chords = curves_in(segments, arcs, self._settings)
+        segments = [item for item in segments if id(item) not in chords]
+        return find_strips(segments, bands, rings, self._columns, self._settings, [*arcs, *more])
 
     @staticmethod
     def _paired(found: StripResult) -> float:
@@ -268,11 +307,55 @@ class _Candidates:
         best = max(scores.values(), default=0.0)
         chosen = [layer for layer, value in scores.items() if value >= 0.4 * best]
         if not chosen:
+            curved = self._only_curves(by_layer, rings)
+            if curved is not None:
+                return curved
             outlined = self._find(_outlines(rings), rings)
             self.wall_layers = sorted({ring.item.layer for ring in rings})
             return outlined
         self.wall_layers = sorted(chosen)
-        return self._find([item for layer in chosen for item in by_layer[layer]], rings)
+        lines = [item for layer in chosen for item in by_layer[layer]]
+        return self._find(lines, rings, self._loose_arcs(chosen))
+
+    def _only_curves(
+        self, by_layer: dict[str, list[Segment | Band]], rings: Sequence[Ring]
+    ) -> StripResult | None:
+        """A round building has no straight walls at all."""
+        best = None
+        for layer in sorted({arc.item.layer for arc in self._arcs if arc.item.role is None}):
+            found = self._find(by_layer.get(layer, []), rings, self._loose_arcs([layer]))
+            length = sum(strip.length for strip in found.strips)
+            if self._paired(found) >= 0.4 and (best is None or length > best[0]):
+                best = (length, layer, found)
+        if best is None:
+            return None
+        self.wall_layers = [best[1]]
+        return best[2]
+
+    def _loose_arcs(self, layers: Sequence[str]) -> list[ArcShape]:
+        """Arcs without a name that end at something. Others are leaders, swings and symbols."""
+        tree = STRtree(
+            shapely.linestrings(np.array([(item.start, item.end) for item in self._everything]))
+        )
+        result = []
+        for arc in self._arcs:
+            if arc.item.role is not None or arc.item.owner is not None:
+                continue
+            if arc.item.layer not in layers or arc.radius < _SMALLEST_CURVE:
+                continue
+            path = path_of(arc)
+            pieces = len(path) - 1
+            # Its own pieces do not count: one at each end.
+            touching = [
+                len(tree.query(Point(end), "dwithin", distance=1.7 * self._settings.snap))
+                for end in (path[0], path[-1])
+            ]
+            if arc.sweep < 360.0 and min(touching) <= _own_pieces(path, 1.7 * self._settings.snap):
+                continue
+            middle = Point(path[pieces // 2])
+            if not any(area.contains(middle) for area in (*self._stairs, *self._columns)):
+                result.append(arc)
+        return result
 
     def _may_be_wall(self, line: Segment | Band) -> bool:
         if line.item.id in self._used or id(line) in self._other:
@@ -378,6 +461,16 @@ def _without_loose_ends(
     ]
 
 
+#: Without a layer for walls, smaller arcs are taken for symbols and furniture.
+_SMALLEST_CURVE = 500.0
+
+
+def _own_pieces(path: Sequence[Vec], distance: float) -> int:
+    """How many pieces of a path are near its end."""
+    end = Point(path[-1])
+    return sum(LineString(piece).distance(end) <= distance for piece in itertools.pairwise(path))
+
+
 def _single_lines(found: StripResult) -> StripResult:
     """Walls drawn as one line each. Their thickness is not in the drawing."""
     strips = [
@@ -395,7 +488,7 @@ def _single_lines(found: StripResult) -> StripResult:
         for face in faces
         if face.high - face.low >= 100.0
     ]
-    return StripResult(strips, [], found.faces)
+    return StripResult(on_own_circles(strips), [], found.faces)
 
 
 #: Furniture and shelves are shorter than this, or not as slender. In millimetres.
@@ -438,6 +531,7 @@ class _ModelBuilder:
         self._ai = ai_items
         self._layers = {item.item.id: item.item.layer for item in linework.segments}
         self._layers |= {item.item.id: item.item.layer for item in linework.bands}
+        self._layers |= {item.item.id: item.item.layer for item in linework.arcs}
         self._layers |= {item.item.id: item.item.layer for item in linework.rings}
 
     def _source(self, ids: Sequence[str], confidence: float, evidence: list[str], by_ai=False):
@@ -462,7 +556,7 @@ class _ModelBuilder:
         openings = 0
         for number, wall in enumerate(walls, start=1):
             model.walls.append(self._wall(f"w{number}", wall))
-            length = math.dist(wall.start, wall.end)
+            length = wall.length if wall.bulge else math.dist(wall.start, wall.end)
             for opening in sorted(wall.openings, key=lambda item: item.low):
                 low, high = max(opening.low - wall.low, 0.0), min(opening.high - wall.low, length)
                 if high - low < 1.0:
@@ -498,13 +592,14 @@ class _ModelBuilder:
         where = " and ".join(f"“{layer}”" for layer in layers[:2])
         kind = wall.strips[0].kind
         confidence = 0.65 if self._guessed else 0.95
+        lines = "arcs" if wall.bulge else "lines"
         if kind == "single":
-            evidence = [f"A single line on layer {where}"]
+            evidence = [f"A single {lines[:-1]} on layer {where}"]
             confidence = 0.6
         elif kind == "band":
             evidence = [f"A line {wall.thickness:.0f} mm wide on layer {where}"]
         else:
-            evidence = [f"Parallel lines {wall.thickness:.0f} mm apart on layer {where}"]
+            evidence = [f"Parallel {lines} {wall.thickness:.0f} mm apart on layer {where}"]
             if not any(abs(wall.thickness - other) <= 5.0 for other in self._common):
                 evidence.append("This thickness is rare in the drawing")
                 confidence -= 0.2
@@ -520,6 +615,7 @@ class _ModelBuilder:
             id=name,
             start=self._scale.to_drawing(wall.start),
             end=self._scale.to_drawing(wall.end),
+            bulge=min(wall.bulge, 1.0),
             thickness=self._scale.length(wall.thickness) if wall.thickness else None,
             source=self._source(ids, confidence, evidence),
         )

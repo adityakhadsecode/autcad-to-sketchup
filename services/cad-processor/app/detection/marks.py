@@ -5,14 +5,15 @@ A mark says "something is here". Which wall it belongs to is decided in walls.py
 
 import math
 from collections import defaultdict
-from collections.abc import Iterable
+from collections.abc import Iterable, Sequence
 from dataclasses import dataclass, field
 
 import numpy as np
 import shapely
 from shapely import STRtree
 
-from app.detection.linework import ArcShape, Linework, Segment, Vec, arc_samples
+from app.detection.circles import path_of
+from app.detection.linework import ArcShape, Item, Linework, Segment, Vec, arc_samples
 from app.detection.settings import DetectionSettings
 from app.geometry.curves import arc_point
 
@@ -40,7 +41,7 @@ class Mark:
     #: The block that the mark comes from, to treat both leaves of a double door as one.
     owner: str | None = None
     #: Lines inside a window symbol. They are no wall faces.
-    symbol: list[Segment] = field(default_factory=list)
+    symbol: list[Segment | ArcShape] = field(default_factory=list)
 
 
 #: Lines of these roles never say anything about openings.
@@ -79,36 +80,86 @@ def find_marks(linework: Linework, settings: DetectionSettings) -> list[Mark]:
         if kind == "unknown" and block.role not in (None, "wall"):
             continue
         marks.append(Mark(kind, block.points, [block.id], f"Block “{block.name}”", owner=block.id))
+    swings = {source for mark in marks for source in mark.entity_ids}
+    strokes = [_Stroke.of(item) for item in linework.segments]
+    # Panes in curved walls are arcs.
+    strokes += [_Stroke.of(arc) for arc in linework.arcs if arc.item.id not in swings]
     for kind in ("door", "window"):
         loose = [
-            segment
-            for segment in linework.segments
-            if segment.item.role == kind and segment.item.owner is None
+            stroke for stroke in strokes if stroke.item.role == kind and stroke.item.owner is None
         ]
         for group in _touching(loose, settings.snap):
-            points = [point for segment in group for point in (segment.start, segment.end)]
-            ids = list(dict.fromkeys(segment.item.id for segment in group))
+            points = [point for stroke in group for point in stroke.path]
+            ids = list(dict.fromkeys(stroke.item.id for stroke in group))
             marks.append(Mark(kind, points, ids, f"Lines on layer “{group[0].item.layer}”"))
-    marks += _window_symbols(linework, settings)
+    marks += _window_symbols(strokes, settings)
     return marks
 
 
-def _window_symbols(linework: Linework, settings: DetectionSettings) -> list[Mark]:
+@dataclass(frozen=True)
+class _Stroke:
+    """A line or an arc."""
+
+    shape: Segment | ArcShape
+    path: list[Vec]
+
+    @classmethod
+    def of(cls, shape: Segment | ArcShape) -> "_Stroke":
+        path = path_of(shape) if isinstance(shape, ArcShape) else [shape.start, shape.end]
+        return cls(shape, path)
+
+    @property
+    def item(self) -> Item:
+        return self.shape.item
+
+    @property
+    def start(self) -> Vec:
+        return self.path[0]
+
+    @property
+    def end(self) -> Vec:
+        return self.path[-1]
+
+    @property
+    def length(self) -> float:
+        if isinstance(self.shape, ArcShape):
+            return self.shape.radius * math.radians(self.shape.sweep)
+        return self.shape.length
+
+    def direction(self, at_end: bool) -> Vec:
+        """At one of its ends. For an arc, that of its tangent."""
+        if isinstance(self.shape, ArcShape):
+            x, y = self.path[-1 if at_end else 0]
+            away = max(self.shape.radius, 1e-9)
+            return -(y - self.shape.center[1]) / away, (x - self.shape.center[0]) / away
+        length = self.length
+        return (self.end[0] - self.start[0]) / length, (self.end[1] - self.start[1]) / length
+
+
+def _tree_of(strokes: Sequence[_Stroke]) -> STRtree:
+    return STRtree([shapely.LineString(stroke.path) for stroke in strokes])
+
+
+def _window_symbols(strokes: Sequence[_Stroke], settings: DetectionSettings) -> list[Mark]:
     """Windows on unnamed layers: lines between two short cross lines, away from their ends."""
-    pool = [item for item in linework.segments if item.item.role is None and not item.item.owner]
-    caps = [item for item in pool if item.length <= settings.max_wall_thickness]
+    pool = [item for item in strokes if item.item.role is None and not item.item.owner]
+    caps = [
+        item
+        for item in pool
+        if isinstance(item.shape, Segment) and item.length <= settings.max_wall_thickness
+    ]
     if not caps:
         return []
-    tree = STRtree(shapely.linestrings(np.array([(cap.start, cap.end) for cap in caps])))
-    lines = STRtree(shapely.linestrings(np.array([(item.start, item.end) for item in pool])))
-    found: dict[tuple[int, int], list[Segment]] = defaultdict(list)
+    tree, lines = _tree_of(caps), _tree_of(pool)
+    found: dict[tuple[int, int], list[_Stroke]] = defaultdict(list)
     for pane in pool:
         if not settings.min_opening <= pane.length <= settings.max_opening:
             continue
         ends = []
-        for end in (pane.start, pane.end):
+        for at_end, end in enumerate((pane.start, pane.end)):
             near = tree.query(shapely.Point(end), predicate="dwithin", distance=2.0).tolist()
-            ends.append(next((i for i in near if _ends_on(caps[i], end, pane)), None))
+            towards = pane.direction(bool(at_end))
+            ends.append(next((i for i in near if _ends_on(caps[i], end, towards)), None))
         if ends[0] is not None and ends[1] is not None and ends[0] != ends[1]:
             found[(min(ends), max(ends))].append(pane)
     marks = []
@@ -116,18 +167,22 @@ def _window_symbols(linework: Linework, settings: DetectionSettings) -> list[Mar
         if not _between_faces(caps[first], caps[second], lines):
             continue
         parts = [caps[first], caps[second], *panes]
-        points = [point for part in parts for point in (part.start, part.end)]
+        points = [point for part in parts for point in part.path]
         label = "Lines between two cross lines, as windows are drawn"
         ids = list(dict.fromkeys(part.item.id for part in parts))
-        marks.append(Mark("window", points, ids, label, symbol=panes))
+        marks.append(Mark("window", points, ids, label, symbol=[pane.shape for pane in panes]))
     return marks
 
 
-def _between_faces(first: Segment, second: Segment, lines: STRtree) -> bool:
+def _between_faces(first: _Stroke, second: _Stroke, lines: STRtree) -> bool:
     """Whether the faces of a wall connect both cross lines. Between two columns they do not."""
     ends = (second.start, second.end)
-    if math.dist(first.start, ends[0]) > math.dist(first.start, ends[1]):
-        ends = (ends[1], ends[0])
+    # Both ways that do not cross are shorter together, also in a curved wall.
+    apart = [
+        math.dist(first.start, end) + math.dist(first.end, far) for end, far in (ends, ends[::-1])
+    ]
+    if apart[0] > apart[1]:
+        ends = ends[::-1]
     for a, b in ((first.start, ends[0]), (first.end, ends[1])):
         touching = [
             set(lines.query(shapely.Point(point), predicate="dwithin", distance=2.0).tolist())
@@ -138,13 +193,12 @@ def _between_faces(first: Segment, second: Segment, lines: STRtree) -> bool:
     return True
 
 
-def _ends_on(cap: Segment, end: Vec, pane: Segment) -> bool:
-    """Whether a line ends on a cross line, between its ends."""
+def _ends_on(cap: _Stroke, end: Vec, towards: Vec) -> bool:
+    """Whether a line with this direction ends on a cross line, between its ends."""
     if min(math.dist(cap.start, end), math.dist(cap.end, end)) < 5.0:
         return False
-    a = (cap.end[0] - cap.start[0], cap.end[1] - cap.start[1])
-    b = (pane.end[0] - pane.start[0], pane.end[1] - pane.start[1])
-    return abs(a[0] * b[0] + a[1] * b[1]) <= 0.05 * cap.length * pane.length
+    x, y = cap.direction(False)
+    return abs(x * towards[0] + y * towards[1]) <= 0.05
 
 
 class _Leaves:
@@ -209,12 +263,12 @@ def _is_swing(arc: ArcShape, leaves: _Leaves, settings: DetectionSettings) -> bo
     return 75.0 <= arc.sweep <= 105.0 and leaves.has(arc)
 
 
-def _touching(segments: list[Segment], tolerance: float) -> Iterable[list[Segment]]:
-    if not segments:
+def _touching(strokes: list[_Stroke], tolerance: float) -> Iterable[list[_Stroke]]:
+    if not strokes:
         return []
-    lines = shapely.linestrings(np.array([(item.start, item.end) for item in segments]))
+    lines = [shapely.LineString(stroke.path) for stroke in strokes]
     left, right = STRtree(lines).query(lines, predicate="dwithin", distance=tolerance)
-    parent = list(range(len(segments)))
+    parent = list(range(len(strokes)))
 
     def find(index: int) -> int:
         while parent[index] != index:
@@ -225,7 +279,7 @@ def _touching(segments: list[Segment], tolerance: float) -> Iterable[list[Segmen
     for a, b in zip(left.tolist(), right.tolist(), strict=True):
         if a < b:
             parent[find(b)] = find(a)
-    groups: dict[int, list[Segment]] = defaultdict(list)
-    for index, segment in enumerate(segments):
-        groups[find(index)].append(segment)
+    groups: dict[int, list[_Stroke]] = defaultdict(list)
+    for index, stroke in enumerate(strokes):
+        groups[find(index)].append(stroke)
     return groups.values()

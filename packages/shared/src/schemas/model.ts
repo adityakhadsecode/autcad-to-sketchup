@@ -43,6 +43,11 @@ export const wallSchema = z.object({
   /** Centre line. Walls that meet share the point where their centre lines cross. */
   start: coordinateSchema,
   end: coordinateSchema,
+  /**
+   * 0 for a straight wall. Otherwise the centre line is an arc, and this is the tangent of a quarter of its angle,
+   * as in DXF: positive when it runs counter-clockwise from start to end, and 1 or -1 for half a circle.
+   */
+  bulge: z.number().min(-1).max(1).default(0),
   /** Null when the wall is drawn as a single line. */
   thickness: lengthSchema.nullable(),
   /** Null: the storey height in `heights.wall`. */
@@ -350,6 +355,7 @@ export const modelIssueCodeSchema = z.enum([
   "room_not_enclosed",
   "door_without_wall",
   "curved_wall",
+  "curve_too_tight",
   "stair_incomplete",
   "stair_steps",
   "stair_in_wall",

@@ -1,9 +1,11 @@
-"""Finds the straight strips between two parallel lines that are pieces of wall.
+"""Finds the strips between two parallel lines that are pieces of wall.
 
 1. Lines are grouped by direction, and lines on top of or behind each other are joined ("faces").
 2. Faces at wall distance from each other are candidate pairs. A pair is more likely when that
    distance is common in the drawing, when it is long or hatched, and when nothing runs between.
 3. The best pairs win. A face bounds a wall on one side only, and strips never overlap.
+
+Arcs around the same centre are parallel lines too, see `circles`.
 """
 
 import heapq
@@ -11,13 +13,14 @@ import itertools
 import math
 from collections import defaultdict
 from collections.abc import Iterable, Sequence
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 
 import numpy as np
 import shapely
 from shapely import LineString, Polygon, STRtree
 
-from app.detection.linework import Band, Ring, Segment, Vec
+from app.detection.circles import ArcFrame, find_circles
+from app.detection.linework import ArcShape, Band, Ring, Segment, Vec
 from app.detection.settings import DetectionSettings
 
 ANGLE_GAP = math.radians(0.15)
@@ -47,6 +50,16 @@ class Frame:
     def point(self, s: float, rho: float) -> Vec:
         return s * self.ux - rho * self.uy, s * self.uy + rho * self.ux
 
+    def direction(self, _s: float) -> Vec:
+        return self.ux, self.uy
+
+    def path(self, low: float, high: float, rho: float) -> list[Vec]:
+        """The way from one place to another."""
+        return [self.point(low, rho), self.point(high, rho)]
+
+
+AnyFrame = Frame | ArcFrame
+
 
 @dataclass
 class Face:
@@ -58,7 +71,7 @@ class Face:
 
 @dataclass
 class Strip:
-    frame: Frame
+    frame: AnyFrame
     #: Position of the centre line.
     rho: float
     thickness: float
@@ -77,9 +90,16 @@ class Strip:
 
     def quad(self, extend: float = 0.0, widen: float = 0.0) -> Polygon:
         half = self.thickness / 2.0 + widen
-        low, high = self.low - extend, self.high + extend
-        corners = ((low, -half), (high, -half), (high, half), (low, half))
-        return Polygon([self.frame.point(s, self.rho + offset) for s, offset in corners])
+        return outline(self.frame, self.low - extend, self.high + extend, self.rho, half)
+
+
+def outline(frame: AnyFrame, low: float, high: float, rho: float, half: float) -> Polygon:
+    """The area on both sides of a line."""
+    if isinstance(frame, ArcFrame):
+        # A whole circle would touch itself, and nothing lies beyond its centre.
+        high = min(high, low + math.tau * frame.radius - 1.0)
+        half = min(half, 0.99 * (frame.radius - rho))
+    return Polygon([*frame.path(low, high, rho - half), *frame.path(high, low, rho + half)])
 
 
 @dataclass
@@ -87,7 +107,7 @@ class StripResult:
     strips: list[Strip] = field(default_factory=list)
     #: Thicknesses that occur often, in millimetres.
     common: list[float] = field(default_factory=list)
-    faces: list[tuple[Frame, list[Face]]] = field(default_factory=list)
+    faces: list[tuple[AnyFrame, list[Face]]] = field(default_factory=list)
 
     @property
     def face_length(self) -> float:
@@ -139,7 +159,11 @@ def join_faces(
     for segment in segments:
         (s0, rho0), (s1, rho1) = frame.project(segment.start), frame.project(segment.end)
         rows.append(((rho0 + rho1) / 2.0, min(s0, s1), max(s0, s1), segment.item.id))
-    rows.sort()
+    return _joined(rows, settings)
+
+
+def _joined(rows: list[tuple[float, float, float, str]], settings: DetectionSettings) -> list[Face]:
+    rows = sorted(rows)
     faces: list[Face] = []
     start = 0
     for index in range(1, len(rows) + 1):
@@ -320,6 +344,7 @@ def find_strips(
     rings: Iterable[Ring],
     columns: Sequence[Polygon],
     settings: DetectionSettings,
+    arcs: Sequence[ArcShape] = (),
 ) -> StripResult:
     fills = Fills(rings, settings)
     lines: list[Segment | Band] = [*segments, *bands]
@@ -327,14 +352,8 @@ def find_strips(
     strips: list[Strip] = []
     prepared = []
     amounts = Thicknesses()
-    for frame, group in find_frames(lines):
-        members = [lines[index] for index in group]
-        for band in members:
-            if isinstance(band, Band):
-                strip = _band_strip(frame, band)
-                strips.append(strip)
-                amounts.add(strip.thickness, strip.length)
-        faces = join_faces(frame, [x for x in members if isinstance(x, Segment)], settings)
+
+    def prepare(frame: AnyFrame, faces: list[Face]) -> None:
         result.faces.append((frame, faces))
         pairs = _pairs(faces, settings)
         for pair in pairs:
@@ -342,6 +361,25 @@ def find_strips(
             if length >= 2.0 * pair.thickness and pair.trust >= 1.0:
                 amounts.add(pair.thickness, length)
         prepared.append((frame, faces, pairs))
+
+    for frame, group in find_frames(lines):
+        members = [lines[index] for index in group]
+        for band in members:
+            if isinstance(band, Band):
+                strip = _band_strip(frame, band)
+                strips.append(strip)
+                amounts.add(strip.thickness, strip.length)
+        prepare(frame, join_faces(frame, [x for x in members if isinstance(x, Segment)], settings))
+    widths = {arc.item.id: arc.width for arc in arcs if arc.width}
+    for frame, rows in find_circles([arc for arc in arcs if arc.width], settings):
+        for rho, low, high, source in rows:
+            weight = 10.0 * (high - low)
+            strips.append(
+                Strip(frame, rho, widths[source], low, high, [source], weight, kind="band")
+            )
+            amounts.add(widths[source], high - low)
+    for frame, rows in find_circles([arc for arc in arcs if not arc.width], settings):
+        prepare(frame, _joined(rows, settings))
 
     shares = {}
 
@@ -366,7 +404,40 @@ def find_strips(
     strips = _drop_crossing(strips)
     strips += _short_pieces(strips, leftovers, settings)
     strips += _stubs(strips, leftovers, columns, result.common, settings)
-    result.strips = strips
+    result.strips = on_own_circles(strips)
+    return result
+
+
+def on_own_circles(strips: Iterable[Strip]) -> list[Strip]:
+    """Measures curved strips along their own centre line. Those in line with each other share it.
+
+    Until now, they were measured along a circle somewhere between all arcs around one centre.
+    """
+    result: list[Strip] = []
+    curved: dict[int, list[Strip]] = defaultdict(list)
+    for strip in strips:
+        if isinstance(strip.frame, ArcFrame):
+            curved[id(strip.frame)].append(strip)
+        else:
+            result.append(strip)
+    for group in curved.values():
+        own: ArcFrame | None = None
+        for strip in sorted(group, key=lambda item: item.rho):
+            frame = strip.frame
+            assert isinstance(frame, ArcFrame)
+            radius = frame.radius - strip.rho
+            if own is None or own.radius - radius > SAME_WALL_MM:
+                own = frame.resized(radius)
+            scale = own.radius / frame.radius
+            result.append(
+                replace(
+                    strip,
+                    frame=own,
+                    rho=own.radius - radius,
+                    low=strip.low * scale,
+                    high=strip.high * scale,
+                )
+            )
     return result
 
 
@@ -381,7 +452,7 @@ def _band_strip(frame: Frame, band: Band) -> Strip:
 class _Picker:
     """Accepts the best pairs of one direction. Later pairs only get what is still free."""
 
-    def __init__(self, frame: Frame, faces: list[Face], fills: Fills, share) -> None:
+    def __init__(self, frame: AnyFrame, faces: list[Face], fills: Fills, share) -> None:
         self._frame, self._faces, self._fills, self._share = frame, faces, fills, share
         self._taken: dict[int, list[tuple[float, float, float, float]]] = defaultdict(list)
 

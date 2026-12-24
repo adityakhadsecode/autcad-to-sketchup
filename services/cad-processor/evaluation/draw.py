@@ -135,7 +135,11 @@ class Pen:
     def arc(self, center: Vec, radius: float, start: float, end: float, role: str) -> None:
         turn = self.style.rotation
         self.space.add_arc(
-            self.at(center), radius * self.scale, start + turn, end + turn, self.attribs(role)
+            self.at(center),
+            radius * self.scale,
+            start + turn,
+            end + turn,
+            dxfattribs=self.attribs(role),
         )
 
     def circle(self, center: Vec, radius: float, role: str) -> None:

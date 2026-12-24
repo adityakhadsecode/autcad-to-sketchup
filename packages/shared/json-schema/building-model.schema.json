@@ -373,6 +373,12 @@
             "minItems": 2,
             "maxItems": 2
           },
+          "bulge": {
+            "default": 0,
+            "type": "number",
+            "minimum": -1,
+            "maximum": 1
+          },
           "thickness": {
             "anyOf": [
               {
@@ -485,6 +491,7 @@
           "id",
           "start",
           "end",
+          "bulge",
           "thickness",
           "height",
           "classification",

@@ -376,6 +376,12 @@
                 "minItems": 2,
                 "maxItems": 2
               },
+              "bulge": {
+                "default": 0,
+                "type": "number",
+                "minimum": -1,
+                "maximum": 1
+              },
               "thickness": {
                 "anyOf": [
                   {
@@ -488,6 +494,7 @@
               "id",
               "start",
               "end",
+              "bulge",
               "thickness",
               "height",
               "classification",
@@ -1871,6 +1878,7 @@
                   "room_not_enclosed",
                   "door_without_wall",
                   "curved_wall",
+                  "curve_too_tight",
                   "stair_incomplete",
                   "stair_steps",
                   "stair_in_wall",
@@ -2073,6 +2081,7 @@
                   "room_not_enclosed",
                   "door_without_wall",
                   "curved_wall",
+                  "curve_too_tight",
                   "stair_incomplete",
                   "stair_steps",
                   "stair_in_wall",

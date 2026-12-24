@@ -9,16 +9,26 @@ import itertools
 import math
 from collections import defaultdict
 from collections.abc import Callable, Sequence
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 
 import numpy as np
 import shapely
 from shapely import LineString, Point, Polygon, STRtree
 
-from app.detection.linework import Segment, Vec
+from app.detection.circles import ArcFrame, path_of
+from app.detection.linework import ArcShape, Segment, Vec
 from app.detection.marks import Mark
 from app.detection.settings import DetectionSettings
-from app.detection.strips import SAME_WALL_MM, Frame, Interval, Strip, subtract, union
+from app.detection.strips import (
+    SAME_WALL_MM,
+    AnyFrame,
+    Interval,
+    Strip,
+    outline,
+    subtract,
+    union,
+)
+from app.geometry.axis import cross, dot
 
 #: Confidence in an opening that only lines along a gap in the wall speak for.
 _ONLY_LINES = 0.65
@@ -38,7 +48,7 @@ class FoundOpening:
 
 @dataclass
 class FoundWall:
-    frame: Frame
+    frame: AnyFrame
     rho: float
     thickness: float
     low: float
@@ -60,9 +70,25 @@ class FoundWall:
 
     def quad(self, extend: float = 0.0) -> Polygon:
         half = max(self.thickness / 2.0, 1.0)
-        low, high = self.low - extend, self.high + extend
-        corners = ((low, -half), (high, -half), (high, half), (low, half))
-        return Polygon([self.frame.point(s, self.rho + offset) for s, offset in corners])
+        return outline(self.frame, self.low - extend, self.high + extend, self.rho, half)
+
+    def along(self, point: Vec, near: float) -> float:
+        """Place along the wall. On a circle, the one that is closest to another place."""
+        s = self.frame.project(point)[0]
+        if isinstance(self.frame, ArcFrame):
+            around = math.tau * self.frame.radius
+            s += around * round((near - s) / around)
+        return s
+
+    def tip(self, side: int) -> Vec:
+        return self.frame.point(self.high if side else self.low, self.rho)
+
+    @property
+    def bulge(self) -> float:
+        """How far the wall is bent, see `Wall.bulge` in the building model."""
+        if not isinstance(self.frame, ArcFrame):
+            return 0.0
+        return math.tan(self.length / self.frame.radius / 4.0)
 
 
 class WallBuilder:
@@ -73,6 +99,7 @@ class WallBuilder:
         marks: list[Mark],
         segments: Sequence[Segment],
         settings: DetectionSettings,
+        arcs: Sequence[ArcShape] = (),
     ) -> None:
         self._strips = list(strips)
         self._columns = list(columns)
@@ -84,9 +111,13 @@ class WallBuilder:
         self._segments = [
             item for item in segments if item.item.role in (None, "wall", "door", "window")
         ]
-        self._roles = {item.item.id: item.item.role for item in self._segments}
+        self._arcs = [item for item in arcs if item.item.role in (None, "wall", "door", "window")]
+        self._roles = {item.item.id: item.item.role for item in (*self._segments, *self._arcs)}
         lines = [(item.start, item.end) for item in self._segments]
         self._segment_tree = STRtree(shapely.linestrings(np.array(lines))) if lines else None
+        self._arc_tree = (
+            STRtree([LineString(path_of(arc)) for arc in self._arcs]) if self._arcs else None
+        )
         self._mark_boxes = [_box(mark) for mark in marks]
         self._mark_tree = STRtree(self._mark_boxes) if marks else None
 
@@ -98,13 +129,12 @@ class WallBuilder:
             self._extend(wall)
         self._place_remaining(walls)
         _join_ends(walls, self._columns, self._is_clear)
-        return walls
+        return [part for wall in walls for part in _at_most_half_circles(wall)]
 
-    def _is_clear(self, start: Vec, end: Vec) -> bool:
+    def _is_clear(self, way: LineString) -> bool:
         """Whether no line of a wall crosses the way from one point to another."""
-        if self._segment_tree is None or math.dist(start, end) < 1.0:
+        if self._segment_tree is None or way.length < 1.0:
             return True
-        way = LineString([start, end])
         return not any(
             self._segments[index].item.role in (None, "wall")
             for index in self._segment_tree.query(way, predicate="intersects").tolist()
@@ -157,6 +187,12 @@ class WallBuilder:
             whole = sum(strip.length for strip in wall.strips)
             wall.rho = sum(strip.rho * strip.length for strip in wall.strips) / whole
             wall.thickness = sum(strip.thickness * strip.length for strip in wall.strips) / whole
+            if isinstance(wall.frame, ArcFrame):
+                # Along its own centre line, so that lengths are true.
+                scale = 1.0 - wall.rho / wall.frame.radius
+                wall.frame, wall.rho = wall.frame.resized(wall.frame.radius - wall.rho), 0.0
+                for item in (wall, *wall.openings):
+                    item.low, item.high = item.low * scale, item.high * scale
         return walls
 
     def _bridge(self, wall: FoundWall, low: float, high: float) -> list[FoundOpening] | None:
@@ -188,24 +224,31 @@ class WallBuilder:
 
     def _covered(self, wall: FoundWall, low: float, high: float) -> list[Interval]:
         """Parts of the centre line that lie in other walls or in columns."""
-        line = LineString([wall.frame.point(low, wall.rho), wall.frame.point(high, wall.rho)])
-        shapes = []
+        line = LineString(wall.frame.path(low, high, wall.rho))
+        shared = []
         if self._column_tree is not None:
             hits = self._column_tree.query(line, predicate="intersects").tolist()
-            shapes += [self._columns[index] for index in hits]
+            shared += [self._columns[index].intersection(line) for index in hits]
         if self._strip_tree is not None:
             # The other wall ends at the face of this one; what matters is the centre line.
             reach = wall.thickness / 2.0 + self._settings.snap
             area = line.buffer(reach)
             for index in self._strip_tree.query(area, predicate="intersects").tolist():
                 other = self._strips[index]
-                if abs(other.frame.ux * wall.frame.uy - other.frame.uy * wall.frame.ux) >= 0.1:
-                    shapes.append(other.quad(extend=reach, widen=self._settings.snap / 2.0))
+                area = other.quad(extend=reach, widen=self._settings.snap / 2.0)
+                shared += [
+                    part
+                    for part in shapely.get_parts(area.intersection(line)).tolist()
+                    if part.length > 0
+                    and _sine(
+                        wall.frame, other.frame, part.interpolate(0.5, normalized=True).coords[0]
+                    )
+                    >= 0.1
+                ]
         intervals = []
-        for shape in shapes:
-            shared = shape.intersection(line)
-            if shared.length > 0:
-                ends = [wall.frame.project(point)[0] for point in shared.coords]
+        for part in (part for shape in shared for part in shapely.get_parts(shape).tolist()):
+            if part.length > 0:
+                ends = [wall.frame.project(point)[0] for point in part.coords]
                 intervals.append((min(ends), max(ends)))
         return union(intervals)
 
@@ -253,9 +296,8 @@ class WallBuilder:
     def _near(self, wall: FoundWall, low: float, high: float) -> list[Mark]:
         if self._mark_tree is None:
             return []
-        a, b = wall.frame.point(low, wall.rho), wall.frame.point(high, wall.rho)
         half = wall.thickness / 2.0 or self._settings.max_wall_thickness / 2.0
-        area = LineString([a, b]).buffer(half + 150.0)
+        area = LineString(wall.frame.path(low, high, wall.rho)).buffer(half + 150.0)
         return [
             self._marks[index]
             for index in self._mark_tree.query(area, predicate="intersects").tolist()
@@ -300,44 +342,55 @@ class WallBuilder:
 
     def _panes(self, wall: FoundWall, low: float, high: float, least: float = 0.85) -> list[str]:
         """Lines along a gap inside the wall, each at least a certain share of its width."""
-        if self._segment_tree is None:
-            return []
-        a, b = wall.frame.point(low, wall.rho), wall.frame.point(high, wall.rho)
-        area = LineString([a, b]).buffer(wall.thickness / 2.0 + 5.0, cap_style="flat")
+        line = LineString(wall.frame.path(low, high, wall.rho))
+        area = line.buffer(wall.thickness / 2.0 + 5.0, cap_style="flat")
         ids = []
         parts = []
-        for index in self._segment_tree.query(area, predicate="intersects").tolist():
-            segment = self._segments[index]
-            (s0, rho0), (s1, rho1) = (
-                wall.frame.project(segment.start),
-                wall.frame.project(segment.end),
-            )
+        for start, end, source in self._lines_in(area, wall.frame):
+            (s0, rho0), (s1, rho1) = wall.frame.project(start), wall.frame.project(end)
             a, b = max(low, min(s0, s1)), min(high, max(s0, s1))
             if min(s0, s1) < low - 150.0 or max(s0, s1) > high + 150.0:
                 continue
             if abs(rho1 - rho0) <= 5.0 and b - a >= least * (high - low):
-                ids.append(segment.item.id)
+                ids.append(source)
                 parts.append((a, b))
         full = sum(b - a for a, b in union(parts)) >= 0.85 * (high - low)
         return list(dict.fromkeys(ids)) if full else []
 
+    def _lines_in(self, area: Polygon, frame: AnyFrame) -> list[tuple[Vec, Vec, str]]:
+        """Both ends of the lines in an area. In a curved wall, arcs around its centre count too."""
+        result = []
+        if self._segment_tree is not None:
+            for index in self._segment_tree.query(area, predicate="intersects").tolist():
+                segment = self._segments[index]
+                result.append((segment.start, segment.end, segment.item.id))
+        if self._arc_tree is not None and isinstance(frame, ArcFrame):
+            for index in self._arc_tree.query(area, predicate="intersects").tolist():
+                path = [frame.project(point) for point in self._arc_tree.geometries[index].coords]
+                rhos = [rho for _, rho in path]
+                if max(rhos) - min(rhos) > 5.0:
+                    continue
+                # Taken from the middle, because `s` jumps on the other side of the circle.
+                (first, _), (last, _) = path[0], path[-1]
+                if last > first:
+                    ends = (frame.point(first, rhos[0]), frame.point(last, rhos[-1]))
+                    result.append((*ends, self._arcs[index].item.id))
+        return result
+
     def _face_runs_through(self, wall: FoundWall, low: float, high: float) -> bool:
         """Whether the line of one face of the wall goes on, and nothing closes the wall."""
-        if self._segment_tree is None or not wall.thickness:
+        if not wall.thickness:
             return False
-        if not self._is_clear(
-            wall.frame.point(low - 15.0, wall.rho), wall.frame.point(high + 15.0, wall.rho)
-        ):
+        if not self._is_clear(LineString(wall.frame.path(low - 15.0, high + 15.0, wall.rho))):
             return False
         for side in (-1.0, 1.0):
             rho = wall.rho + side * wall.thickness / 2.0
-            line = LineString([wall.frame.point(low, rho), wall.frame.point(high, rho)])
+            line = LineString(wall.frame.path(low, high, rho))
             parts = []
-            for index in self._segment_tree.query(line.buffer(5.0), "intersects").tolist():
-                ends = [
-                    wall.frame.project(point)
-                    for point in (self._segments[index].start, self._segments[index].end)
-                ]
+            for start, end, source in self._lines_in(line.buffer(5.0), wall.frame):
+                if self._roles[source] in ("window", "door"):
+                    continue
+                ends = [wall.frame.project(point) for point in (start, end)]
                 if max(abs(end[1] - rho) for end in ends) <= 5.0:
                     a, b = sorted(end[0] for end in ends)
                     parts.append((max(a, low), min(b, high)))
@@ -536,14 +589,14 @@ _JOIN_PASSES = 4
 def _join_ends(
     walls: list[FoundWall],
     columns: Sequence[Polygon],
-    is_clear: Callable[[Vec, Vec], bool] = lambda _start, _end: False,
+    is_clear: Callable[[LineString], bool] = lambda _way: False,
 ) -> None:
     """Moves wall ends to the point where the centre lines cross."""
     for wall in walls:
-        wall.start = wall.frame.point(wall.low, wall.rho)
-        wall.end = wall.frame.point(wall.high, wall.rho)
+        wall.start, wall.end = wall.tip(0), wall.tip(1)
     if not walls:
         return
+    _join_in_line(walls)
     for _ in range(_JOIN_PASSES):
         if not _join_open_ends(walls, columns):
             break
@@ -551,6 +604,67 @@ def _join_ends(
         if not _run_on(walls, is_clear):
             break
         _join_open_ends(walls, columns)
+
+
+def _join_in_line(walls: list[FoundWall], gap: float = 60.0) -> None:
+    """A curved wall that goes on in line with another wall shares its end with it."""
+    if not any(isinstance(wall.frame, ArcFrame) for wall in walls):
+        return
+    ends = [(index, side) for index in range(len(walls)) for side in (0, 1)]
+    points = shapely.points([walls[index].tip(side) for index, side in ends])
+    near = STRtree(points).query(points, predicate="dwithin", distance=gap)
+    pairs = []
+    for a, b in zip(*near.tolist(), strict=True):
+        (first, side), (second, other_side) = ends[a], ends[b]
+        frames = walls[first].frame, walls[second].frame
+        if a >= b or not any(isinstance(frame, ArcFrame) for frame in frames):
+            continue
+        out = _outwards(walls[first], side), _outwards(walls[second], other_side)
+        p, q = points[a].coords[0], points[b].coords[0]
+        across = cross((q[0] - p[0], q[1] - p[1]), out[0])
+        if abs(cross(*out)) <= _IN_LINE and dot(*out) < 0.0 and abs(across) <= 2 * SAME_WALL_MM:
+            pairs.append((math.dist(p, q), a, b))
+    for _, a, b in sorted(pairs):
+        (first, side), (second, other_side) = ends[a], ends[b]
+        if walls[first].joined[side] or walls[second].joined[other_side]:
+            continue
+        p, q = walls[first].tip(side), walls[second].tip(other_side)
+        middle = ((p[0] + q[0]) / 2.0, (p[1] + q[1]) / 2.0)
+        point = middle
+        if math.dist(p, q) > 1.0:
+            meeting = _meeting(first, second, walls, middle)
+            # Where lines nearly touch, a tiny error moves the place where they cross a long way.
+            exact = meeting[0] if meeting and meeting[1] >= 0.01 else None
+            exact = exact or _touching(walls[first], walls[second], middle)
+            if exact is not None and math.dist(exact, middle) <= gap:
+                point = exact
+        _move_end(walls[first], side, point)
+        _move_end(walls[second], other_side, point)
+
+
+def _touching(a: FoundWall, b: FoundWall, near: Vec) -> Vec | None:
+    """Where the line of one wall goes over into that of the other without a corner."""
+    if isinstance(b.frame, ArcFrame) and not isinstance(a.frame, ArcFrame):
+        a, b = b, a
+    assert isinstance(a.frame, ArcFrame)
+    if not isinstance(b.frame, ArcFrame):
+        return b.frame.point(b.frame.project(a.frame.center)[0], b.rho)
+    # Two circles touch on the line through their centres.
+    (ax, ay), (bx, by) = a.frame.center, b.frame.center
+    apart = math.hypot(bx - ax, by - ay)
+    if apart < 0.05 * min(a.frame.radius, b.frame.radius):
+        return None
+    ux, uy = (bx - ax) / apart, (by - ay) / apart
+    radius = a.frame.radius - a.rho
+    return min(
+        ((ax + turn * ux * radius, ay + turn * uy * radius) for turn in (-1.0, 1.0)),
+        key=lambda point: math.dist(point, near),
+    )
+
+
+def _outwards(wall: FoundWall, side: int) -> Vec:
+    x, y = wall.frame.direction(wall.high if side else wall.low)
+    return (x, y) if side else (-x, -y)
 
 
 def _join_open_ends(walls: list[FoundWall], columns: Sequence[Polygon]) -> bool:
@@ -573,15 +687,15 @@ def _join_open_ends(walls: list[FoundWall], columns: Sequence[Polygon]) -> bool:
             best = None
             for other_index in tree.query(tip.buffer(slack), predicate="intersects").tolist():
                 other = walls[other_index]
-                sine = abs(wall.frame.ux * other.frame.uy - wall.frame.uy * other.frame.ux)
-                if other_index == index or sine < 0.08:
+                meeting = _meeting(index, other_index, walls, point) if other is not wall else None
+                if meeting is None or meeting[1] < 0.08:
                     continue
-                crossing = _crossing(min(index, other_index), max(index, other_index), walls)
+                crossing, sine = meeting
                 cosine = math.sqrt(max(0.0, 1.0 - sine * sine))
                 reach = (other.thickness / 2.0 + cosine * half) / sine + slack
                 on_other = (half + cosine * other.thickness / 2.0) / sine + slack
-                beyond = sign * (wall.frame.project(crossing)[0] - s)
-                along = other.frame.project(crossing)[0]
+                beyond = sign * (wall.along(crossing, s) - s)
+                along = other.along(crossing, (other.low + other.high) / 2.0)
                 if abs(beyond) > reach:
                     continue
                 if not other.low - on_other <= along <= other.high + on_other:
@@ -602,7 +716,7 @@ def _join_open_ends(walls: list[FoundWall], columns: Sequence[Polygon]) -> bool:
                 post = columns[min(near)]
                 # Into the column, so that no crack is left between them.
                 center = post.centroid
-                inside = wall.frame.project((center.x, center.y))[0]
+                inside = wall.along((center.x, center.y), s)
                 if sign * (inside - s) > 0.0:
                     targets[(index, side)] = wall.frame.point(inside, wall.rho)
                 wall.joined[side] = True
@@ -635,12 +749,12 @@ def _run_on(walls: list[FoundWall], is_clear: Callable[[Vec, Vec], bool]) -> boo
             best = None
             for other_index in tree.query(Point(tip).buffer(_RUN_ON), "intersects").tolist():
                 other = walls[other_index]
-                sine = abs(wall.frame.ux * other.frame.uy - wall.frame.uy * other.frame.ux)
-                if other_index == index or sine < 0.5:
+                meeting = _meeting(index, other_index, walls, tip) if other is not wall else None
+                if meeting is None or meeting[1] < 0.5:
                     continue
-                crossing = _crossing(min(index, other_index), max(index, other_index), walls)
-                beyond = sign * (wall.frame.project(crossing)[0] - s)
-                along = other.frame.project(crossing)[0]
+                crossing, sine = meeting
+                beyond = sign * (wall.along(crossing, s) - s)
+                along = other.along(crossing, (other.low + other.high) / 2.0)
                 missing = max(other.low - along, along - other.high, 0.0)
                 if not -wall.thickness <= beyond <= _RUN_ON or missing > _RUN_ON:
                     continue
@@ -648,9 +762,8 @@ def _run_on(walls: list[FoundWall], is_clear: Callable[[Vec, Vec], bool]) -> boo
                     continue
                 # The near face of the other wall may be drawn through.
                 face = other.thickness / (2.0 * sine) + 5.0
-                stop = wall.frame.point(s + sign * max(beyond - face, 1.0), wall.rho)
-                start = wall.frame.point(s - sign * 15.0, wall.rho)
-                if not is_clear(start, stop) and not (
+                way = wall.frame.path(s - sign * 15.0, s + sign * max(beyond - face, 1.0), wall.rho)
+                if not is_clear(LineString(way)) and not (
                     # Nobody builds a slit like this. The line of a layer or a lining is between.
                     beyond - face <= _SLIT
                     and (wall.joined[1 - side] or wall.length >= _LONG_ENOUGH)
@@ -659,9 +772,9 @@ def _run_on(walls: list[FoundWall], is_clear: Callable[[Vec, Vec], bool]) -> boo
                 if missing:
                     end = other.low if along < other.low else other.high
                     step = 1.0 if along > end else -1.0
-                    near = other.frame.point(end - step * 15.0, other.rho)
                     rest = max(missing - wall.thickness / (2.0 * sine) - 5.0, 1.0)
-                    if not is_clear(near, other.frame.point(end + step * rest, other.rho)):
+                    way = other.frame.path(end - step * 15.0, end + step * rest, other.rho)
+                    if not is_clear(LineString(way)):
                         continue
                 best = (beyond + missing, crossing, other_index)
             if best is None:
@@ -671,7 +784,7 @@ def _run_on(walls: list[FoundWall], is_clear: Callable[[Vec, Vec], bool]) -> boo
             _move_end(wall, side, crossing)
             wall.led[side] = True
             other.hosts += 1
-            along = other.frame.project(crossing)[0]
+            along = other.along(crossing, (other.low + other.high) / 2.0)
             if along < other.low and not other.joined[0]:
                 _move_end(other, 0, crossing)
             elif along > other.high and not other.joined[1]:
@@ -683,15 +796,112 @@ def _run_on(walls: list[FoundWall], is_clear: Callable[[Vec, Vec], bool]) -> boo
 def _move_end(wall: FoundWall, side: int, point: Vec) -> None:
     wall.joined[side] = True
     if side == 0:
-        wall.start, wall.low = point, wall.frame.project(point)[0]
+        wall.start, wall.low = point, wall.along(point, wall.low)
     else:
-        wall.end, wall.high = point, wall.frame.project(point)[0]
+        wall.end, wall.high = point, wall.along(point, wall.high)
 
 
-def _crossing(first: int, second: int, walls: list[FoundWall]) -> Vec:
-    """Always computed in the same order, so both walls get exactly the same point."""
-    a, b = walls[first], walls[second]
+def _sine(a: AnyFrame, b: AnyFrame, point: Vec) -> float:
+    """Of the angle between two walls at a place."""
+    return abs(cross(a.direction(a.project(point)[0]), b.direction(b.project(point)[0])))
+
+
+def _meeting(index: int, other: int, walls: list[FoundWall], near: Vec) -> tuple[Vec, float] | None:
+    """Where two centre lines cross, next to a place, and the sine of the angle between them."""
+    # Always computed in the same order, so both walls get exactly the same point.
+    a, b = walls[min(index, other)], walls[max(index, other)]
+    points = _crossings(a, b)
+    if not points:
+        return None
+    point = min(points, key=lambda candidate: math.dist(candidate, near))
+    return point, _sine(a.frame, b.frame, point)
+
+
+def _crossings(a: FoundWall, b: FoundWall) -> list[Vec]:
+    if isinstance(a.frame, ArcFrame) and isinstance(b.frame, ArcFrame):
+        return circles_meet(
+            a.frame.center, a.frame.radius - a.rho, b.frame.center, b.frame.radius - b.rho
+        )
+    if isinstance(a.frame, ArcFrame):
+        return line_meets(b, a.frame, a.rho)
+    if isinstance(b.frame, ArcFrame):
+        return line_meets(a, b.frame, b.rho)
     p, q = a.frame.point(0.0, a.rho), b.frame.point(0.0, b.rho)
     turn = a.frame.ux * b.frame.uy - a.frame.uy * b.frame.ux
+    if abs(turn) < 1e-9:
+        return []
     along = ((q[0] - p[0]) * b.frame.uy - (q[1] - p[1]) * b.frame.ux) / turn
-    return p[0] + along * a.frame.ux, p[1] + along * a.frame.uy
+    return [(p[0] + along * a.frame.ux, p[1] + along * a.frame.uy)]
+
+
+def line_meets(wall: FoundWall, circle: ArcFrame, rho: float) -> list[Vec]:
+    """Where the line of a straight wall crosses a circle."""
+    middle, apart = wall.frame.project(circle.center)
+    radius, apart = circle.radius - rho, wall.rho - apart
+    if abs(apart) >= radius:
+        return []
+    half = math.sqrt(radius * radius - apart * apart)
+    return [wall.frame.point(middle + step, wall.rho) for step in (-half, half)]
+
+
+def circles_meet(a: Vec, a_radius: float, b: Vec, b_radius: float) -> list[Vec]:
+    apart = math.dist(a, b)
+    if not abs(a_radius - b_radius) < apart < a_radius + b_radius:
+        return []
+    along = (apart * apart + a_radius * a_radius - b_radius * b_radius) / (2.0 * apart)
+    half = math.sqrt(max(0.0, a_radius * a_radius - along * along))
+    ux, uy = (b[0] - a[0]) / apart, (b[1] - a[1]) / apart
+    return [
+        (a[0] + along * ux - step * uy, a[1] + along * uy + step * ux) for step in (-half, half)
+    ]
+
+
+# --- Curves ---
+
+#: The angle between walls in line, at the place where one of them begins to bend.
+_IN_LINE = 0.1
+
+
+def _at_most_half_circles(wall: FoundWall) -> list[FoundWall]:
+    """Longer arcs become several walls in line, because one wall turns by half a circle at most."""
+    if not isinstance(wall.frame, ArcFrame):
+        return [wall]
+    most = math.pi * wall.frame.radius
+    if wall.length <= most:
+        return [wall]
+    places = _cuts(wall, most)
+    result = []
+    for number, (low, high) in enumerate(itertools.pairwise([wall.low, *places, wall.high])):
+        first, last = number == 0, number == len(places)
+        result.append(
+            replace(
+                wall,
+                low=low,
+                high=high,
+                start=wall.start if first else wall.frame.point(low, wall.rho),
+                end=wall.end if last else wall.frame.point(high, wall.rho),
+                openings=[item for item in wall.openings if low <= item.low < high],
+                joined=[wall.joined[0] if first else True, wall.joined[1] if last else True],
+                led=[wall.led[0] and first, wall.led[1] and last],
+            )
+        )
+    return result
+
+
+def _cuts(wall: FoundWall, most: float) -> list[float]:
+    """Places to cut a wall, not in its openings and never further apart than `most`."""
+    # Half a circle less a little, so that rounding keeps it a wall that can be bent.
+    most *= 0.999
+    taken = union((item.low - 1.0, item.high + 1.0) for item in wall.openings)
+    result = []
+    low = wall.low
+    while wall.high - low > most:
+        parts = math.ceil((wall.high - low) / most)
+        place = low + (wall.high - low) / parts
+        block = next((item for item in taken if item[0] < place < item[1]), None)
+        if block:
+            sides = [side for side in block if low + 1.0 < side <= low + most]
+            place = min(sides, key=lambda side: abs(side - place), default=place)
+        result.append(place)
+        low = place
+    return result

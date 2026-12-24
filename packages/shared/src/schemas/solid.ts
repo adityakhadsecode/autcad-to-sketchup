@@ -34,8 +34,11 @@ export const solidExtrasSchema = z.object({
       z.object({
         id: idSchema,
         kind: openingKindSchema,
-        /** Corners in X and Z, all the way around, as wide as the wall is thick. */
-        corners: z.array(z.tuple([z.number(), z.number()])).length(4),
+        /**
+         * Corners in X and Z, all the way around, as wide as the wall is thick. The first half is on one face of the
+         * wall and the second half on the other: two each in a straight wall, more in a curved one.
+         */
+        corners: z.array(z.tuple([z.number(), z.number()])).min(4).max(1000),
         bottom: z.number(),
         top: z.number(),
       }),
