@@ -7,7 +7,41 @@
 | 3 3D generation | **Done on generated plans**, 24 December 2026. Not yet opened in SketchUp |
 | 4 3D viewer | **Done**, 24 December 2026. Materials moved to Phase 6 |
 | 5 Export | **Done except for the test in SketchUp itself**, 24 December 2026 |
-| 6 Advanced features, including DWG | Not started |
+| 6 Advanced features, including DWG | **In progress.** Stairs are done |
+
+## Phase 6: Advanced features
+
+One feature at a time, in the order of the [plan](implementation-plan.md#phase-6-advanced).
+
+### Stairs
+
+- **Found in the drawing** with their flights, landings, number of steps and which way is up: straight, L, U and with
+  more flights. The direction comes from words such as UP or DN, from numbers on the steps, or from an arrow.
+- **Corrected in the plan**: form, direction, steps, width, landing, place. A stair can also be drawn as a rectangle.
+  The plan shows the steps and the way up.
+- **Built in 3D** once the height to the next floor is given, solid or with a slab of a given thickness. Each flight and
+  landing is a closed solid of its own. In the 3D view the stair is one element.
+- **Nothing is made up.** Without a direction, a number of steps or the height, a stair is left out, and the plan and the
+  3D view say why.
+
+| Check | Result |
+|---|---|
+| 1,500 generated drawings of stairs that were not used for tuning, in five forms, at any angle and in five units | Form, size and steps right in 1,494. The direction was right wherever the drawing shows it, and never given where it does not |
+| 720 complete plans, compared with the version before stairs | The same result for every plan |
+| 40 random stairs, solid and with a slab | All closed, with the right volume and height |
+| `samples/house.dxf` opened in Blender | 11 objects with the same volume, place and size in all three formats |
+
+The comparison with the version before found a mistake: a wall that is also the first step of a stair was missing from
+the walls in 4 of the 720 plans. That is fixed, and has a test.
+
+Known limits:
+
+- Winding and spiral stairs are not found. Neither are stairs that are cut off by a break line in the plan: their steps
+  above the line are missing, so the count is too low. The height of a step that this gives is pointed out if it is
+  unusual.
+- No railings, and no opening in the floor above. There is only one floor per file.
+- A stair that fills a room is taken as the drawing shows it. Its number of steps has to be checked by a person, as the
+  first or last line can be missing where it meets a wall.
 
 ## Phase 5: Export
 

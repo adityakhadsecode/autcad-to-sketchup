@@ -24,6 +24,10 @@ Then the same with the GLB file, where the edition can import it. Two questions 
 lines on the faces, and are the names kept? If the names are kept and there are no lines, GLB is the better choice for
 these editions.
 
+**Stairs.** Repeat it with `samples/house.dxf` (in metres): Storey 2.6, Doors 2.1, Window sills 0.9, Window tops 2.1,
+Stairs climb 2.8 and Stair slab 0.15. Expected: two flights and a landing, each its own component, steps of 175 mm, and no
+gaps where the flights meet the landing.
+
 **Please note** the edition and version of SketchUp, the system, and a screenshot of anything unexpected.
 
 A second test with a real plan is worth more than the sample: walls that do not meet exactly are where faces would

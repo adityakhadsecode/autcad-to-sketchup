@@ -97,10 +97,28 @@ drawing, and converts back at the end. The same drawing always gives the same re
 4. **Joints.** Wall ends move along their own line to the centre line of the wall they touch, so walls
    share exact points. A wall that stops short of the next one by more than the tolerance is left as it
    is and reported.
-5. **Columns, stairs, room names** (`elements.py`), from their layers and shapes.
+5. **Columns and room names** (`elements.py`), from their layers and shapes.
+6. **Stairs** (`stairs.py`), see [below](#stairs).
 
 Every element keeps the IDs of the entities it was read from, a confidence and its reasons in words.
 Below 0.7 it is shown as "to check".
+
+### Stairs
+
+A flight is a row of parallel lines of the same length at the distance of a tread. Three are enough on a layer
+named after stairs, five on any other. A row as wide as two flights is split at the line between them. Then
+flights are joined: side by side with a landing across both (U), in line, or around a corner (L), also more than
+two. The landing ends at the wall or line behind it. Where there is neither, it is as deep as the flight is wide,
+and the stair is marked as uncertain.
+
+**Which way is up** cannot be seen from the lines. In most countries an arrow on a stair points up. In North
+America it points to where one walks, with UP or DN next to it. So:
+
+| In the drawing | Result |
+|---|---|
+| UP, DN and the like in several languages, with or without an arrow, or numbers on the steps | The direction |
+| Only an arrow | Up along the arrow, marked as uncertain |
+| Neither, or signs that contradict each other | Not known. The user is asked |
 
 ### Conventions of the model
 
@@ -110,6 +128,8 @@ Below 0.7 it is shown as "to check".
 | Wall | Centre line from `start` (A on screen) to `end` (B) |
 | Opening | `position` is the distance from the start of its wall to the middle of the opening |
 | Door swing | Hinge at the start or end of the opening; opens to the left or right, seen from start to end |
+| Stair | Flights and the landings between them, in the order in which they are walked. A flight goes from the middle of its first line to the middle of its last one |
+| Steps of a flight | As many as it has lines: each line is a step up, and the last one leads onto the landing or the next floor |
 | Room | A name and a point. Its shape is whatever the walls enclose around that point |
 | Null | Not in the drawing, and not yet given by a person |
 
@@ -127,6 +147,9 @@ elements that need them.
 draws them in 18 styles, and compares. Results are in [progress.md](progress.md). The generator knows
 fewer tricks than people do, so real drawings will score lower.
 
+`uv run python -m evaluation.stairs` does the same for stairs: five forms, seven ways to show the direction, five
+kinds of arrow, any angle and five units.
+
 ## 3D models
 
 `app/geometry/building.py` turns a corrected plan into solids, `solid.py` builds each of them, and
@@ -141,7 +164,8 @@ fewer tricks than people do, so real drawings will score lower.
 | Window | An opening from the sill to the top. No glass or frame |
 | Column | Its outline up to its own height or the storey height. Walls stop at its faces |
 | Floor | A slab below the walls, out to their outer faces, for every part of the building that encloses a room. Only if a thickness is given |
-| Stairs, furniture | Not built. The result says so |
+| Stair | One solid for each flight and each landing. Solid down to the floor, or with a sloping underside if a thickness is given |
+| Furniture | Not built |
 
 Heights are measured from the top of the floor. None has a default: the storey height, door height, window
 sill and window top are asked for as soon as an element needs them.
@@ -149,6 +173,12 @@ sill and window top are asked for as soon as an element needs them.
 **Walls of different heights.** Where one of the walls at a corner ends lower, the others have to be complete
 above it. So each height at which something ends starts a new plan with only the walls and columns that go
 on, and the corners are worked out again. A wall that is left alone at a corner reaches to the outer face.
+
+**Stairs.** The height to the next floor is asked for as well. Divided by the number of steps, it gives the height
+of each step, so all are the same. The last step belongs to the next floor, so a stair ends one step below it. A
+stair without a direction, a number of steps or that height is left out, and the result says so. Steps lower than
+100 mm or higher than 240 mm are built, but pointed out. Lines that run up to 50 mm into a wall are cut off at its
+face.
 
 ### How a solid is made
 

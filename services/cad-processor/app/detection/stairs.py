@@ -169,7 +169,9 @@ def find_runs(linework: Linework, settings: DetectionSettings) -> list[Run]:
                     frame.point((low + high) / 2.0, last),
                     (high - low) / 2.0,
                 )
-                members += [pool[index] for index in more.values()]
+                # The face of a wall can be the first step, but it still belongs to the wall.
+                ends_of_run = [pool[index] for index in more.values()]
+                members += [segment for segment in ends_of_run if _same_layer(segment, members)]
                 ids = list(dict.fromkeys(source_of(item.item) for item in members))
                 ends = frozenset(more)
                 runs.append(Run(axis, count + len(more), ids, named, members, ends))

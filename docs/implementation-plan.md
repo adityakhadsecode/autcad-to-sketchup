@@ -61,7 +61,15 @@ re-import, and a page to choose the right one. DAE holds triangles, which Sketch
 
 ## Phase 6: Advanced
 
-DWG, stairs, roofs, furniture, materials, AI-assisted editing.
+One feature at a time, each finished with tests and documentation before the next one starts:
+
+1. **Stairs**: flights, landings, direction, steps. Found in the drawing, corrected in the plan, built in 3D.
+2. **Materials**: assign them to elements, show them in 3D, and write them into the exported files.
+3. **Roofs.**
+4. **Furniture**, from the blocks that are already recognised.
+5. **More elements and better recognition**, such as curved walls. Worth most with real drawings to measure on.
+6. **AI-assisted editing**: the AI proposes changes to the plan, which are checked like those of a person.
+7. **DWG**: waits for a decision about the licence, see the risks below.
 
 ## Risks
 
@@ -70,7 +78,7 @@ DWG, stairs, roofs, furniture, materials, AI-assisted editing.
 | Real drawings are messy: walls as loose lines, everything on layer 0 | Detection quality is only known for generated plans | Collect 10–20 real student plans and measure against them. This matters more than any algorithm choice. Until then, everything uncertain is shown for checking and can be corrected |
 | Units missing or wrong in the file | Model at the wrong scale | D7: flag it and ask |
 | AutoCAD Architecture objects (`AEC_*`) are proprietary and carry no readable geometry | Walls silently missing | Detected and reported with instructions to use `EXPORTTOAUTOCAD` |
-| **ODA File Converter licensing.** ODA's free tools appear restricted to non-commercial use, with SaaS use on a paid membership tier | Blocks Phase 6 DWG as specified | Confirm with ODA before building on it. Users can save as DXF meanwhile |
+| **ODA File Converter licensing.** The [agreement for the free tools](https://www.opendesign.com/files/2025-09/ODA%20Community%20User%20Agreement%2009-2025.pdf) rules out using them as part of a commercial application. Use on the web is listed for the [Sustaining membership](https://www.opendesign.com/pricing), $7,500 in the first year and $4,500 after that (December 2026) | Blocks DWG as specified | Needs a decision, and a confirmation from ODA that a converter on a server is covered. Users can save as DXF meanwhile |
 | **SketchUp Free cannot import any of our files.** It only opens SketchUp files and pictures | Blocks students without a licence | The export page says so. SketchUp files (SKP) can only be written on Windows or macOS, so they would need a service of their own. To be decided |
 | Client drawings sent to a third-party AI provider | Confidentiality | Only names and counts are sent, the upload page says so, and the provider can be changed or left out |
 | Worker memory limit (128 MB) | Large files crash the API | Files and IR are streamed, never buffered |

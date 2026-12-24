@@ -3,7 +3,7 @@
 Turns 2D CAD floor plans into editable 3D models for SketchUp. AI interprets the drawing; deterministic
 code builds the geometry.
 
-**Status: Phase 5 of 6.** You can upload a DXF, see it as an accurate 2D drawing and confirm its unit.
+**Status: Phase 6 of 6 in progress.** You can upload a DXF, see it as an accurate 2D drawing and confirm its unit.
 Walls, doors, windows, columns, stairs and rooms are then found in it, and you can correct them by hand.
 Once you have entered the heights, a 3D model is built. You can look at it and change it in the browser, and
 download it as a DAE file for SketchUp, or as GLB or OBJ for other programs. The files were checked with
@@ -26,7 +26,7 @@ pnpm dev
 After pulling changes, run `pnpm run bootstrap` again: it also updates the local database.
 
 Open http://localhost:3000 and upload one of the files in [`samples/`](samples): `apartment.dxf` is a
-clean plan, `messy.dxf` has no unit and one of each common drafting problem.
+clean plan, `house.dxf` has a stair, and `messy.dxf` has no unit and one of each common drafting problem.
 
 `pnpm dev` starts the web app (3000), the Worker with a local database, storage and queue (8787), and
 the CAD processor (8000).
@@ -45,6 +45,7 @@ account as `AI_API_KEY` to `apps/worker/.dev.vars`; see [AI service](docs/api.md
 | `pnpm schemas:generate` | Regenerates the JSON Schemas after a change in `packages/shared` |
 | `uv run python -m evaluation` in `services/cad-processor` | Measures wall detection on generated plans with known answers |
 | `uv run python -m evaluation.solids` in the same folder | Measures the 3D files built from those plans |
+| `uv run python -m evaluation.stairs` in the same folder | Measures how well stairs and their direction are found |
 
 ## Layout
 

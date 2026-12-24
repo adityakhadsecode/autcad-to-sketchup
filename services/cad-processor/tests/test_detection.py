@@ -368,3 +368,10 @@ def test_the_stair_of_the_sample_house():
     # The landing reaches the wall behind it, although there is a window.
     assert Polygon(stair.landings[0]).bounds == pytest.approx((3.5, 6.16, 5.6, 7.26))
     assert stair.up == "forward"
+
+
+def test_a_wall_can_be_the_first_step_and_stays_a_wall():
+    """The stair starts at the face of a wall, and no layer says what is what."""
+    _, _, score, _ = run("codes, outlines", 1031)
+    assert score.stairs.found == score.stairs.expected == 1
+    assert score.walls.recall > 0.99

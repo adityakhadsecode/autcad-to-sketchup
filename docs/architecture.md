@@ -187,6 +187,14 @@ triangles in one plane to one face. The plan was to write whole faces instead of
 that, but several programs leave out faces with holes, which is every wall with a window. SketchUp's own files
 would be best, but its library for writing them does not exist for Linux.
 
+### D22. The direction and the steps of a stair are read or asked for, never assumed
+An arrow means "up" in one country and "this way" in another, so an arrow alone only gives a suggestion. The number
+of steps comes from the lines, and their height from the storey. What is missing stays null (D12). The stair is then
+left out of the 3D model instead of stopping it, because the rest of the building does not depend on it.
+
+A stair is one element in the plan and in the viewer, but each flight and landing is a solid of its own in the files.
+Steps that share only an edge with the flight next to them would not be a valid solid otherwise.
+
 ## Trust boundaries
 
 1. **Browser → Worker.** Session cookie, Origin check on writes, Zod-validated bodies, ownership check
