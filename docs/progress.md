@@ -5,9 +5,57 @@
 | 1 CAD foundation | **Done**, 23 December 2026 |
 | 2 Architectural detection | **Done on generated plans**, 24 December 2026. Not yet measured on real ones |
 | 3 3D generation | **Done on generated plans**, 24 December 2026. Not yet opened in SketchUp |
-| 4 3D viewer | Not started |
+| 4 3D viewer | **Done**, 24 December 2026. Materials moved to Phase 6 |
 | 5 Export | Not started |
 | 6 Advanced features, including DWG | Not started |
+
+## Phase 4: 3D viewer
+
+### What works
+
+- **3D view** next to the drawing and the plan: turn, pan and zoom with mouse, touch or keyboard, six fixed views,
+  and the coordinates and height under the pointer in the unit of the drawing.
+- **Selecting** walls, doors, windows, columns and floors in the model or in a list, several walls at once. The
+  selection is the same in the plan.
+- **Hiding** single elements or whole kinds, or showing only one kind.
+- **Changing** heights, thickness, length, width, position and kind in the same panel as in the plan, with undo.
+  The 3D model follows after every saved change, and the camera stays where it is.
+- **Moving** walls and columns by an exact distance, in both views. Walls that meet a moved wall follow.
+- If the plan has a mistake or something is missing, the last model stays visible and the page says what to solve.
+  Failed updates, files that cannot be loaded and browsers without 3D have their own messages.
+- Works on a phone, with the list and the properties as sheets.
+
+### How it was verified
+
+| Check | Result |
+|---|---|
+| Unit and integration tests | 1,018 pass: 777 processor, 91 Worker, 135 web, 15 shared |
+| Browser tests against all three services and a production build | 29 pass, 8 of them for the 3D view. They compare the coordinates under the pointer with the plan before and after changes |
+| The accuracy test of Phase 3, on 39 plans | Same accuracy as in Phase 3 |
+| 400 more random buildings | All built |
+| A model with 1,012 walls and 506 openings | On screen after 1.1 s. 37 ms per picture while turning, without a graphics card |
+| Size | Three.js adds about 174 KB (compressed), loaded when the 3D view is first opened |
+
+### What the tests found
+
+- Colours in the GLB file were too pale, because the format expects linear values. Files from Phase 3 have to be
+  created again to get the right ones.
+- Coordinates of exactly zero were sometimes shown as −0.
+
+### Not verified
+
+- Real graphics cards and phones. All browser tests ran in Chromium without a graphics card, with simulated
+  fingers for the phone. Firefox and Safari were not tried.
+
+### Known limits
+
+- No materials yet, although the specification lists them with the editor. They come in Phase 6, together with
+  their export.
+- Elements are moved by entering a distance, not by dragging them in 3D. Dragging works in the plan. Turning an
+  element is only possible for walls, by moving their ends in the plan.
+- New walls, doors and windows are drawn in the plan view.
+- Every change rebuilds the whole model. That takes one to three seconds for a typical plan, most of it for
+  saving and for the job queue.
 
 ## Phase 3: 3D generation
 
@@ -21,7 +69,7 @@
 - **Checked before it is stored**: every solid is closed, faces outwards and has the volume that the plan
   gives. If one does not, there is no file, and the message names the wall and its place.
 - **GLB download** in metres, with one named object per element, grouped by kind.
-- **Create again** after changing the plan. The panel says when the 3D model is out of date. The plan can be
+- **Create again** after changing the plan. The plan view says when the 3D model is out of date. The plan can be
   edited while a model is being built.
 
 ### How it was verified

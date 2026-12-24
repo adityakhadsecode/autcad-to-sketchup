@@ -45,8 +45,13 @@ plan with something missing gives a clear request instead of a guess.
 
 ## Phase 4: 3D viewer
 
-React Three Fiber scene of the GLB file, grouped by element type; selection that leads to the same element in
-the plan, through the ID in the file; properties; parameter edits that regenerate through the processor.
+1. A Three.js view of the GLB file with orbit, pan, zoom, fixed views and a keyboard alternative.
+2. Selecting walls, doors, windows, columns and floors, with the same selection and properties as in the plan.
+3. A list of all elements by kind, to select and hide them.
+4. Changes to heights, thicknesses, sizes and positions that make the 3D model again through the processor.
+
+**Done when** every element can be selected and changed in 3D and the new model follows without a further step.
+Materials are part of Phase 6.
 
 ## Phase 5: Export
 

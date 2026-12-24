@@ -26,7 +26,7 @@ Base path `/api`, same origin as the web app. All bodies are JSON except the upl
 | `GET /projects/:id/model` | The plan: building model, resolution, detection report, open questions | 200 |
 | `PUT /projects/:id/model` `{revision, model}` | Saves an edited building model. Answers with the new revision and resolution | 200 |
 | `POST /projects/:id/solid` | Builds the 3D model from the saved plan | 202 |
-| `GET /projects/:id/solid` | The last 3D model as a GLB file | 200, 304 |
+| `GET /projects/:id/solid` | The last 3D model as a GLB file, see [The file](geometry.md#the-file) | 200, 304 |
 
 **Session.** Every endpoint under `/projects` needs the `planform_session` cookie (HttpOnly,
 SameSite=Lax). Without it the answer is 401 `unauthenticated`; the client then calls `POST /session`

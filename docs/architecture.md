@@ -107,7 +107,7 @@ request in memory and cuts it off at 10 MB unless `proxyClientMaxBodySize` is ra
 
 ### D10. The 2D preview uses Canvas 2D, not Three.js
 Plans are flat linework with text. Canvas 2D gives exact line widths and text, and double-precision
-pan and zoom. Three.js arrives in Phase 4, where there is something 3D to show.
+pan and zoom. Three.js is only used for the 3D view (D20).
 
 ### D11. The AI names layers and blocks, and nothing else
 The rules know layer names in several languages, but not an office's own codes. That is the one question
@@ -155,12 +155,26 @@ what is missing before a model can be asked for.
 ### D18. Every element is its own named object
 Each wall, column and floor is a separate solid that shares no space with the others. In the file, they are
 grouped by kind and carry the ID they have in the plan. That keeps them editable one by one in SketchUp,
-and lets a later viewer lead from a 3D object back to its wall.
+and leads from a 3D object back to its wall. A door or window is a hole, not an object, so its wall also
+lists where each one was cut. The 3D view uses that to select them.
 
 ### D19. A 3D model belongs to one revision of the plan
 Building is a job, and it only reads the plan, so the plan stays editable meanwhile. The result remembers
-its revision. When the plan has moved on, the interface says that the 3D model is out of date and offers
-to create it again, but never replaces it unasked. Only the last model of a drawing is kept.
+its revision. In the plan view, the interface says when the 3D model is out of date and offers to create it
+again. In the 3D view, a person expects to see what they change, so an existing model is made again after
+every saved change. Each revision is tried once: a failure is shown and waits for "Try again" or the next
+change. Until the new model is there, the last one stays on screen, marked as out of date if something in the
+plan prevents a new one. The first model is always asked for. Only the last model of a drawing is kept.
+
+### D20. The 3D view is plain Three.js and changes nothing by itself
+The view shows the GLB file that is also downloaded, so what is on screen is what SketchUp gets. It never
+calculates geometry: every edit goes into the plan, and the processor builds the result. Selection, undo,
+saving and the property panel are the same ones as in the plan view.
+
+React Three Fiber was planned, but not used. The scene comes from a file and has no parts that React could
+describe, and the editor's state already lives outside of React. A class that draws only when something has
+changed (`apps/web/src/features/solid/viewer.ts`) is smaller, uses no power while nothing happens, and works
+like the renderer of the 2D view. Three.js is loaded when the 3D view is opened for the first time.
 
 ## Trust boundaries
 

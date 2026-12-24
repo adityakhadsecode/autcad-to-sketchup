@@ -194,6 +194,14 @@ test("hides elements, so that others can be seen", async ({ page }) => {
   await elements(page).getByRole("button", { name: "Show all" }).click();
   await expect.poll(async () => (await read(page, ...at(8000, 1500)))?.[1]).toBeCloseTo(0, 0);
 
+  // The camera stands where it stood after a look at the plan.
+  const seen = await read(page, ...at(8000, 1500));
+  await viewTab(page, "Plan").click();
+  await expect(picture(page)).toHaveCount(0);
+  await viewTab(page, "3D").click();
+  await expect(picture(page)).toBeVisible();
+  expect(await read(page, ...at(8000, 1500))).toEqual(seen);
+
   await elements(page).getByRole("button", { name: "Show only columns" }).click({ force: true });
   await expect.poll(() => read(page, ...at(8000, 1500))).toBeNull();
   await expect(elements(page).getByRole("checkbox", { name: "Columns" })).toBeChecked();
@@ -264,17 +272,43 @@ test("explains when the browser cannot show 3D", async ({ page }) => {
   await expect(page.getByRole("contentinfo")).toContainText("8 walls");
 });
 
-test("shows the 3D model on a phone", async ({ page }) => {
-  await open(page);
-  await page.setViewportSize({ width: 390, height: 780 });
-  await expect(page.getByRole("button", { name: "Overview" })).toBeInViewport();
-  const box = (await picture(page).boundingBox())!;
-  await page.mouse.click(box.x + box.width / 2, box.y + box.height / 2);
-  await page.getByRole("button", { name: "Properties", exact: true }).click();
-  await expect(properties(page).getByRole("button", { name: "Clear selection" })).toBeVisible();
-  await page.getByRole("button", { name: "Close panel" }).click({ position: { x: 20, y: 300 } });
-  await page.getByRole("button", { name: "Elements", exact: true }).click();
-  await expect(elements(page).getByRole("checkbox", { name: "Floors" })).toBeVisible();
-  const overflow = await page.evaluate(() => document.documentElement.scrollWidth - innerWidth);
-  expect(overflow).toBeLessThanOrEqual(0);
+test.describe("on a phone", () => {
+  test.use({ hasTouch: true });
+
+  test("shows the 3D model and follows the fingers", async ({ page }) => {
+    await open(page);
+    await page.setViewportSize({ width: 390, height: 780 });
+    await expect(page.getByRole("button", { name: "Overview" })).toBeInViewport();
+    const box = (await picture(page).boundingBox())!;
+    const [x, y] = [box.x + box.width / 2, box.y + box.height / 2];
+
+    const touch = await page.context().newCDPSession(page);
+    const move = async (...steps: [number, number][][]) => {
+      for (const [index, points] of steps.entries()) {
+        await touch.send("Input.dispatchTouchEvent", {
+          type: index ? "touchMove" : "touchStart",
+          touchPoints: points.map(([left, top], id) => ({ x: x + left, y: y + top, id })),
+        });
+      }
+      await touch.send("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [] });
+      return picture(page).screenshot();
+    };
+    const first = await picture(page).screenshot();
+    const turned = await move([[0, 0]], [[30, 0]], [[90, 10]]);
+    expect(turned.equals(first)).toBe(false);
+    const closer = await move([[-20, 0], [20, 0]], [[-50, 0], [50, 0]], [[-90, 0], [90, 0]]);
+    expect(closer.equals(turned)).toBe(false);
+    // Neither of them selects anything, but a tap does.
+    await page.getByRole("button", { name: "Properties", exact: true }).click();
+    await expect(properties(page).getByRole("button", { name: "Clear selection" })).toHaveCount(0);
+    await page.getByRole("button", { name: "Close panel" }).click({ position: { x: 20, y: 300 } });
+    await page.touchscreen.tap(x, y);
+    await page.getByRole("button", { name: "Properties", exact: true }).click();
+    await expect(properties(page).getByRole("button", { name: "Clear selection" })).toBeVisible();
+    await page.getByRole("button", { name: "Close panel" }).click({ position: { x: 20, y: 300 } });
+    await page.getByRole("button", { name: "Elements", exact: true }).click();
+    await expect(elements(page).getByRole("checkbox", { name: "Floors" })).toBeVisible();
+    const overflow = await page.evaluate(() => document.documentElement.scrollWidth - innerWidth);
+    expect(overflow).toBeLessThanOrEqual(0);
+  });
 });

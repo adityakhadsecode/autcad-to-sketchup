@@ -186,13 +186,17 @@ Binary glTF in metres with Y up, as the format requires. North in the drawing po
 ```
 Building                 position of the building
 └─ External walls        one group per kind
-   ├─ External wall 1    one solid; extras: kind, and the ID in the plan
+   ├─ External wall 1    one solid; extras: kind, ID in the plan, openings
    └─ …
 ```
 
 Coordinates in the file have 32 bits. They are relative to the middle of the building, whose position is in the
 `Building` node. A drawing that is far away from its origin is also moved by whole kilometres, which
 `offset` in the summary records. Colours only tell the kinds apart; materials belong to Phase 6.
+
+`openings` lists the doors, windows and passages of a wall as they were cut: ID, kind, the four corners in the
+plan, bottom and top, in the coordinates of the wall's mesh. The schema is `solidExtrasSchema` in
+`packages/shared/src/schemas/solid.ts`. Other programs ignore it.
 
 ### Measured quality of the solids
 
@@ -206,3 +210,7 @@ Canvas paths hold 32-bit numbers, about seven digits, which is too few for a pla
 coordinates. The viewer subtracts the centre of the drawing in 64-bit first
 (`apps/web/src/features/drawing/paths.ts`) and keeps the camera, picking and measurements in 64-bit.
 Lengths and areas are computed from the exact curves, not from what is drawn.
+
+The 3D view works with the coordinates of the file, in metres. `apps/web/src/features/solid/place.ts` turns them
+back into the coordinates of the drawing, in its unit, for the status bar. They come from 32-bit numbers and are
+right to about 0.01 mm for a building of ordinary size.
