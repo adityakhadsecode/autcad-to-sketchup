@@ -7,8 +7,9 @@ from pydantic import Field
 from app.schemas.ir import Model
 from app.schemas.model import OpeningKind
 
-SCHEMA_VERSION = "1.0.0"
+SCHEMA_VERSION = "1.1.0"
 
+ExportFormat = Literal["glb", "dae", "obj"]
 SolidKind = Literal["external_wall", "internal_wall", "wall", "column", "slab"]
 
 
@@ -32,12 +33,18 @@ class SolidGroup(Model):
     volume: float
 
 
+class ExportFile(Model):
+    format: ExportFormat
+    size: int
+
+
 class SolidSummary(Model):
-    schema_version: Literal["1.0.0"] = SCHEMA_VERSION
+    schema_version: Literal["1.1.0"] = SCHEMA_VERSION
     groups: list[SolidGroup]
     openings: int
     triangles: int
     size: tuple[float, float, float]
     offset: tuple[float, float]
     notes: list[Annotated[str, Field(max_length=300)]] = Field(max_length=10)
+    files: list[ExportFile] = Field(min_length=1)
     duration_ms: int

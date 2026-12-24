@@ -23,8 +23,12 @@ import {
 } from "./helpers";
 
 const GLB = "glTF and the rest of the file";
+const DAE = "<COLLADA>§</COLLADA>";
+const OBJ = "PK, a ZIP file";
+const FILE = GLB + DAE + OBJ;
+const bytes = (text: string) => new TextEncoder().encode(text).byteLength;
 const SOLID: SolidSummary = {
-  schema_version: "1.0.0",
+  schema_version: "1.1.0",
   groups: [
     { kind: "external_wall", count: 4, volume: 24.5 },
     { kind: "internal_wall", count: 1, volume: 1.1 },
@@ -35,13 +39,18 @@ const SOLID: SolidSummary = {
   size: [12, 9, 3.15],
   offset: [0, 0],
   notes: ["Doors and windows are openings, without leaves, frames or glass."],
+  files: [
+    { format: "glb", size: bytes(GLB) },
+    { format: "dae", size: bytes(DAE) },
+    { format: "obj", size: bytes(OBJ) },
+  ],
   duration_ms: 27,
 };
 
-async function built(file = GLB, summary: unknown = SOLID, digest?: string): Promise<Response> {
+async function built(file = FILE, summary: unknown = SOLID, digest?: string): Promise<Response> {
   return new Response(file, {
     headers: {
-      "Content-Length": String(new TextEncoder().encode(file).byteLength),
+      "Content-Length": String(bytes(file)),
       "X-Summary": encodeSummary(summary),
       "X-Content-SHA256": digest ?? (await sha256(file)),
     },
@@ -60,7 +69,7 @@ const save = (revision: number) =>
   });
 const solidFiles = async () =>
   (await env.FILES.list({ prefix: `projects/${project.id}/` })).objects.filter(({ key }) =>
-    key.endsWith(".glb"),
+    key.includes("/solid-"),
   );
 
 beforeEach(async () => {
@@ -103,7 +112,7 @@ describe("building the 3D model", () => {
       "Building the 3D model.",
       "Built 5 walls, 1 opening, 0 columns, 1 floor.",
     ]);
-    expect(loaded.solid).toMatchObject({ revision: 1, size_bytes: GLB.length, summary: SOLID });
+    expect(loaded.solid).toMatchObject({ revision: 1, summary: SOLID });
     expect(loaded.job).toMatchObject({ type: "detect", status: "succeeded" });
   });
 
@@ -139,7 +148,9 @@ describe("building the 3D model", () => {
   it("replaces the last 3D model and its file", async () => {
     await start();
     await deliver(lastJobId());
-    build.mockImplementation(() => built("a new file"));
+    build.mockImplementation(() =>
+      built("a new file", { ...SOLID, files: [{ format: "glb", size: 10 }] }),
+    );
     await start();
     await deliver(lastJobId());
     const files = await solidFiles();
@@ -190,9 +201,10 @@ describe("building the 3D model", () => {
   });
 
   it.each([
-    ["a wrong summary", () => built(GLB, { ...SOLID, groups: "many" })],
-    ["no summary", async () => new Response(GLB)],
-    ["a wrong hash", () => built(GLB, SOLID, "0".repeat(64))],
+    ["a wrong summary", () => built(FILE, { ...SOLID, groups: "many" })],
+    ["formats that do not fill the file", () => built(GLB)],
+    ["no summary", async () => new Response(FILE)],
+    ["a wrong hash", () => built(FILE, SOLID, "0".repeat(64))],
   ])("stores nothing after %s", async (_, answer) => {
     build.mockImplementation(answer);
     await start();
@@ -247,6 +259,56 @@ describe("the 3D file", () => {
     const download = await client.request("GET", path("/solid?download"));
     expect(download.headers.get("Content-Disposition")).toContain('filename="plan.glb"');
     await download.body?.cancel();
+  });
+
+  it.each([
+    ["glb", GLB, "model/gltf-binary", "plan.glb"],
+    ["dae", DAE, "model/vnd.collada+xml", "plan.dae"],
+    ["obj", OBJ, "application/zip", "plan-obj.zip"],
+  ])("can be downloaded as %s", async (format, content, type, name) => {
+    await start();
+    await deliver(lastJobId());
+    const response = await client.request("GET", path(`/solid?format=${format}&download`));
+    expect(response.status).toBe(200);
+    expect(response.headers.get("Content-Type")).toBe(type);
+    expect(response.headers.get("Content-Length")).toBe(String(bytes(content)));
+    expect(response.headers.get("Content-Disposition")).toContain(`filename="${name}"`);
+    expect(await response.text()).toBe(content);
+    const again = await client.request("GET", path(`/solid?format=${format}`), {
+      headers: { "If-None-Match": response.headers.get("ETag") ?? "" },
+    });
+    expect(again.status).toBe(304);
+  });
+
+  it("is only there in the formats it was stored in", async () => {
+    build.mockImplementation(() =>
+      built(GLB, { ...SOLID, files: [{ format: "glb", size: bytes(GLB) }] }),
+    );
+    await start();
+    await deliver(lastJobId());
+    const missing = await client.request("GET", path("/solid?format=dae"));
+    expect(missing.status).toBe(404);
+    expect(await missing.text()).toContain("Create the 3D model again");
+    const unknown = await client.request("GET", path("/solid?format=skp"));
+    expect(unknown.status).toBe(400);
+    expect(await errorCode(unknown)).toBe("bad_request");
+  });
+
+  it("of an earlier version stays available as GLB", async () => {
+    build.mockImplementation(() =>
+      built(GLB, { ...SOLID, files: [{ format: "glb", size: bytes(GLB) }] }),
+    );
+    await start();
+    await deliver(lastJobId());
+    const { files: _, ...before } = { ...SOLID, schema_version: "1.0.0" };
+    await env.DB.prepare("UPDATE solids SET summary = ?").bind(JSON.stringify(before)).run();
+    const migration = env.TEST_MIGRATIONS.find(({ name }) => name.startsWith("0004"));
+    for (const query of migration?.queries ?? []) await env.DB.prepare(query).run();
+    expect((await reload()).solid?.summary).toEqual({
+      ...SOLID,
+      files: [{ format: "glb", size: bytes(GLB) }],
+    });
+    expect(await (await client.request("GET", path("/solid"))).text()).toBe(GLB);
   });
 
   it("is private", async () => {

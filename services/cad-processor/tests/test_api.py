@@ -153,8 +153,7 @@ def test_builds_a_model(client, tmp_path):
     body["heights"] |= {"wall": 3000, "slab": 200}
     response = post(client, json.dumps(body).encode(), path="/v1/build")
     assert response.status_code == 200, response.text
-    assert response.headers["content-type"] == "model/gltf-binary"
-    assert response.content[:4] == b"glTF"
+    assert response.headers["content-type"] == "application/octet-stream"
     assert int(response.headers["content-length"]) == len(response.content)
     assert response.headers["x-content-sha256"] == hashlib.sha256(response.content).hexdigest()
     summary = json.loads(base64.urlsafe_b64decode(response.headers["x-summary"]))
@@ -164,6 +163,13 @@ def test_builds_a_model(client, tmp_path):
         "slab": 1,
     }
     assert summary["size"] == pytest.approx([5.3, 4.3, 3.2])
+    # All formats, one after another.
+    beginnings, start = {}, 0
+    for file in summary["files"]:
+        beginnings[file["format"]] = response.content[start : start + 5]
+        start += file["size"]
+    assert beginnings == {"glb": b"glTF\x02", "dae": b"<?xml", "obj": b"PK\x03\x04\x14"}
+    assert start == len(response.content)
     assert list(tmp_path.glob("cad-*")) == []
 
 

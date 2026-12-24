@@ -1,8 +1,12 @@
-/** 3D model: what the geometry engine built from a building model. The geometry itself is a GLB file. */
+/** 3D model: what the geometry engine built from a building model. The geometry itself is in files. */
 import { z } from "zod";
 import { idSchema, openingKindSchema } from "./model";
 
-export const SOLID_SCHEMA_VERSION = "1.0.0";
+export const SOLID_SCHEMA_VERSION = "1.1.0";
+
+/** `glb` is also what the 3D view shows. `obj` is a ZIP file: the shapes and their colours. */
+export const exportFormatSchema = z.enum(["glb", "dae", "obj"]);
+export type ExportFormat = z.infer<typeof exportFormatSchema>;
 
 /** `wall`: a wall for which the plan does not show whether it is external. */
 export const solidKindSchema = z.enum(["external_wall", "internal_wall", "wall", "column", "slab"]);
@@ -52,6 +56,8 @@ export const solidSummarySchema = z.object({
   offset: z.tuple([z.number(), z.number()]),
   /** What the model leaves out, written for the user. */
   notes: z.array(z.string().max(300)).max(10),
+  /** All formats of the model. They are made and stored together, one after another in this order. */
+  files: z.array(z.object({ format: exportFormatSchema, size: z.int().positive() })).min(1),
   duration_ms: z.int().nonnegative(),
 });
 export type SolidSummary = z.infer<typeof solidSummarySchema>;

@@ -92,7 +92,6 @@ function toJob(row: JobRow, events: JobEvent[]): Job {
 
 const toSolidInfo = (row: SolidRow): SolidInfo => ({
   revision: row.revision,
-  size_bytes: row.size_bytes,
   summary: solidSummarySchema.parse(JSON.parse(row.summary)),
   created_at: row.created_at,
 });

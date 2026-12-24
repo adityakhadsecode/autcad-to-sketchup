@@ -1,6 +1,8 @@
 import {
+  type ExportFormat,
   confirmUnitSchema,
   createProjectSchema,
+  exportFormatSchema,
   saveModelSchema,
   startDetectionSchema,
   updateProjectSchema,
@@ -44,6 +46,12 @@ async function readJson<T>(
   return parsed.data;
 }
 
+const EXPORTS: Record<ExportFormat, { contentType: string; ending: string }> = {
+  glb: { contentType: "model/gltf-binary", ending: ".glb" },
+  dae: { contentType: "model/vnd.collada+xml", ending: ".dae" },
+  obj: { contentType: "application/zip", ending: "-obj.zip" },
+};
+
 /** RFC 6266, with an ASCII fallback for the file name. */
 function attachment(filename: string): string {
   const ascii = filename.replace(/[^\x20-\x7e]|["\\%]/g, "_");
@@ -59,6 +67,7 @@ function generatedFile(
   object: R2Object | R2ObjectBody,
   contentType: string,
   filename: string,
+  size = object.size,
 ): Response {
   const headers = new Headers({
     "Content-Type": contentType,
@@ -66,7 +75,7 @@ function generatedFile(
     ETag: object.httpEtag,
   });
   if (!("body" in object)) return new Response(null, { status: 304, headers });
-  headers.set("Content-Length", String(object.size));
+  headers.set("Content-Length", String(size));
   if (c.req.query("download") !== undefined) headers.set("Content-Disposition", attachment(filename));
   return new Response(object.body, { headers });
 }
@@ -175,11 +184,15 @@ export const projectRoutes = new Hono<AppContext>()
   })
 
   .get("/:id/solid", async (c) => {
-    const { object, filename } = await openSolid(
+    const format = exportFormatSchema.safeParse(c.req.query("format") ?? "glb");
+    if (!format.success) throw new ApiError("bad_request", "This file format is not available.");
+    const { object, size, filename } = await openSolid(
       c.env,
       c.var.userId,
       c.req.param("id"),
+      format.data,
       c.req.raw.headers,
     );
-    return generatedFile(c, object, "model/gltf-binary", withExtension(filename, ".glb"));
+    const { contentType, ending } = EXPORTS[format.data];
+    return generatedFile(c, object, contentType, withExtension(filename, ending), size);
   });

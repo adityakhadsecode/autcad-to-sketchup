@@ -95,11 +95,11 @@ async def resolve(request: Request, settings: Config) -> FileResponse:
 async def build(request: Request, settings: Config) -> FileResponse:
     slots = request.app.state.slots
     async with _workspace(request, settings, slots) as (workdir, signed):
-        source, target = workdir / "model.json", workdir / "model.glb"
+        source, target = workdir / "model.json", workdir / "files"
         await _receive(request, signed, source, settings.max_model_bytes)
         summary = await run_build(source, target, settings)
         headers = await _description(target, summary)
-    return _answer(target, headers, "model/gltf-binary")
+    return _answer(target, headers, "application/octet-stream")
 
 
 @asynccontextmanager

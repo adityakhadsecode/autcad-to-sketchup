@@ -105,7 +105,6 @@ export type ModelInfo = z.infer<typeof modelInfoSchema>;
 export const solidInfoSchema = z.object({
   /** The revision of the building model it shows. It is out of date when that has moved on. */
   revision: z.int().positive(),
-  size_bytes: z.int().positive(),
   summary: solidSummarySchema,
   created_at: z.string(),
 });

@@ -3,7 +3,7 @@
 Usage: python -m app.job MEMORY_LIMIT_MB parse  SOURCE.dxf OUTPUT.json MAX_ENTITIES
        python -m app.job MEMORY_LIMIT_MB detect IR.json OUTPUT.json OPTIONS.json
        python -m app.job MEMORY_LIMIT_MB resolve MODEL.json OUTPUT.json
-       python -m app.job MEMORY_LIMIT_MB build MODEL.json OUTPUT.glb
+       python -m app.job MEMORY_LIMIT_MB build MODEL.json OUTPUT
 
 Writes the answer to OUTPUT and one JSON line to stdout: {"ok": true, "summary": {...} or null} or
 {"ok": false, "error": {"code": ..., "message": ...}}.
@@ -46,14 +46,15 @@ def _resolve(source: Path, target: Path) -> None:
 
 
 def _build(source: Path, target: Path) -> dict:
-    from app.exporters.glb import offset, write_glb
+    from app.exporters.files import write_files
+    from app.exporters.scene import offset
     from app.geometry.building import build
     from app.schemas.model import BuildingModel
     from app.schemas.solid import SolidSummary
 
     started = time.monotonic()
     building = build(BuildingModel.model_validate_json(source.read_bytes()))
-    write_glb(building, target)
+    files = write_files(building, target)
     return SolidSummary(
         groups=building.groups(),
         openings=building.openings,
@@ -61,6 +62,7 @@ def _build(source: Path, target: Path) -> dict:
         size=building.size(),
         offset=offset(building),
         notes=building.notes,
+        files=files,
         duration_ms=int((time.monotonic() - started) * 1000),
     ).model_dump(mode="json")
 

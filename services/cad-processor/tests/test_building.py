@@ -12,7 +12,8 @@ import trimesh
 from shapely import Polygon
 
 from app.errors import ProcessingError
-from app.exporters.glb import offset, write_glb
+from app.exporters.glb import write_glb
+from app.exporters.scene import offset
 from app.geometry.building import Building, build
 from app.geometry.plan import build_plan, opening_span, wall_height
 from app.geometry.solid import stack
@@ -22,7 +23,6 @@ from tests.test_plan import SOURCE, codes, house, model, opening, wall
 from tests.test_solid import mesh, winding
 
 HEIGHTS = {"wall": 3000, "door": 2100, "window_sill": 900, "window_head": 2100, "opening": 2400}
-GRID = 1e-4
 
 
 def with_heights(building_model: m.BuildingModel, **heights) -> m.BuildingModel:
@@ -44,7 +44,7 @@ def solids(building: Building, strict: bool = True) -> dict[str, trimesh.Trimesh
     """With `strict`, no solid may touch itself. It can where walls lie on top of each other."""
     result = {}
     for element in building.elements:
-        assert element.solid.problems(GRID / MM_PER_UNIT[building.unit]) == []
+        assert element.solid.problems() == []
         built = mesh(element.solid)
         assert built.is_winding_consistent and (built.is_watertight or not strict)
         result[element.id or element.name] = built

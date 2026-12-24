@@ -21,7 +21,8 @@ import trimesh
 from shapely import Polygon
 
 from app.detection.detect import detect
-from app.exporters.glb import offset, write_glb
+from app.exporters.glb import write_glb
+from app.exporters.scene import offset
 from app.geometry.building import build
 from app.pipeline import ParseOptions, parse_drawing
 from app.schemas import model as m

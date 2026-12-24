@@ -12,7 +12,10 @@ export const PROCESSOR_PARSE_PATH = "/v1/parse";
 export const PROCESSOR_DETECT_PATH = "/v1/detect";
 /** Body: a `BuildingModel`. Answer: its `Resolution`. */
 export const PROCESSOR_RESOLVE_PATH = "/v1/resolve";
-/** Body: a `BuildingModel`. Answer: a GLB file, with a `SolidSummary` in the summary header. */
+/**
+ * Body: a `BuildingModel`. Answer: the 3D model in all formats, one after another. The `SolidSummary`
+ * in the summary header says which formats, and how long each of them is.
+ */
 export const PROCESSOR_BUILD_PATH = "/v1/build";
 
 export const PROCESSOR_HEADERS = {

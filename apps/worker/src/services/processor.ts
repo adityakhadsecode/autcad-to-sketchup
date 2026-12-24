@@ -59,7 +59,7 @@ export async function parseDrawing(
   return openFile(response, drawingSummarySchema);
 }
 
-/** Turns a building model into a GLB file. */
+/** Turns a building model into a 3D model, in all formats. */
 export async function buildSolid(
   env: Env,
   model: BuildingModel,
@@ -67,7 +67,12 @@ export async function buildSolid(
   const body = new TextEncoder().encode(JSON.stringify(model));
   const sha256 = await digestHex(body);
   const response = await call(env, PROCESSOR_BUILD_PATH, TIMEOUT_MS.build, body, sha256);
-  return openFile(response, solidSummarySchema);
+  const file = await openFile(response, solidSummarySchema);
+  if (file.summary.files.reduce((sum, { size }) => sum + size, 0) !== file.size) {
+    await file.body.cancel();
+    throw invalidAnswer();
+  }
+  return file;
 }
 
 export interface StoredDrawing {
