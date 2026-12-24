@@ -1,6 +1,6 @@
 """Measures the 3D model on random plans: from the true plan, and from a drawing of it.
 
-Usage: python -m evaluation.solids [--plans N] [--first SEED]
+Usage: python -m evaluation.solids [--plans N] [--first SEED] [--format glb|dae|obj]
 
 The truth is worked out here with plain Shapely areas for each height, not with the geometry engine.
 """
@@ -21,7 +21,7 @@ import trimesh
 from shapely import Polygon
 
 from app.detection.detect import detect
-from app.exporters.glb import write_glb
+from app.exporters.files import WRITERS
 from app.exporters.scene import offset
 from app.geometry.building import build
 from app.pipeline import ParseOptions, parse_drawing
@@ -30,6 +30,7 @@ from app.schemas.ir import MM_PER_UNIT
 from evaluation.__main__ import LANGUAGE, STYLES
 from evaluation.draw import draw, dxf_bytes
 from evaluation.plans import Plan, _column_shape, random_plan
+from evaluation.readers import READERS
 
 SOURCE = m.Source(method="user", confidence=1, entity_ids=[], evidence=[])
 
@@ -130,16 +131,11 @@ def _filled(shape):
     return shapely.union_all([Polygon(part.exterior) for part in shapely.get_parts(shape)])
 
 
-def read_back(building, folder: str) -> tuple[list[trimesh.Trimesh], np.ndarray]:
-    """The meshes of the file, turned back to the axes of the drawing."""
-    path = Path(folder) / "model.glb"
-    write_glb(building, path)
-    scene = trimesh.load(path, file_type="glb")
-    turn = np.array([[1, 0, 0, 0], [0, 0, -1, 0], [0, 1, 0, 0], [0, 0, 0, 1]], dtype=float)
-    meshes = scene.dump()
-    for mesh in meshes:
-        mesh.apply_transform(turn)
-    return meshes, np.array([*offset(building), 0.0])
+def read_back(building, folder: str, name: str) -> tuple[list[trimesh.Trimesh], np.ndarray]:
+    """The meshes of the file, and what to add to get to the drawing."""
+    path = Path(folder) / f"model.{name}"
+    WRITERS[name](building, path)
+    return list(READERS[name](path).values()), np.array([*offset(building), 0.0])
 
 
 def how_many(points: np.ndarray, meshes: list[trimesh.Trimesh]) -> np.ndarray:
@@ -159,12 +155,12 @@ def how_many(points: np.ndarray, meshes: list[trimesh.Trimesh]) -> np.ndarray:
     return total
 
 
-def check(building_model: m.BuildingModel, truth: Truth, seed: int, place=None) -> dict:
+def check(building_model: m.BuildingModel, truth: Truth, seed: int, name: str, place=None) -> dict:
     started = time.perf_counter()
     building = build(building_model)
     elapsed = time.perf_counter() - started
     with tempfile.TemporaryDirectory() as folder:
-        meshes, away = read_back(building, folder)
+        meshes, away = read_back(building, folder, name)
     points = truth.sample(np.random.default_rng(seed), 600)
     expected = truth.covers(points)
     drawn = points if place is None else np.column_stack([place(points[:, :2]), points[:, 2]])
@@ -179,13 +175,14 @@ def check(building_model: m.BuildingModel, truth: Truth, seed: int, place=None) 
     }
 
 
-def from_truth(seed: int) -> tuple[str, dict]:
+def from_truth(job: tuple[int, str]) -> tuple[str, dict]:
+    seed, file = job
     plan, heights = random_plan(seed), random_heights(seed)
-    return "true plan", check(true_model(plan, heights), Truth(plan, heights), seed)
+    return "true plan", check(true_model(plan, heights), Truth(plan, heights), seed, file)
 
 
-def from_drawing(job: tuple[str, int]) -> tuple[str, dict]:
-    name, seed = job
+def from_drawing(job: tuple[str, int, str]) -> tuple[str, dict]:
+    name, seed, file = job
     style = STYLES[name]
     plan = random_plan(seed, LANGUAGE.get(style.layers, "en"))
     heights = random_heights(seed)
@@ -215,7 +212,7 @@ def from_drawing(job: tuple[str, int]) -> tuple[str, dict]:
     ready = found.model_copy(update={"heights": m.Heights(**given), "walls": walls})
     try:
         return name, check(
-            ready, Truth(plan, heights), seed, lambda points: points @ matrix.T + shift
+            ready, Truth(plan, heights), seed, file, lambda points: points @ matrix.T + shift
         )
     except Exception as error:
         return name, {"failed": f"#{seed}: {error}"}
@@ -225,13 +222,16 @@ def main() -> None:
     parser = argparse.ArgumentParser()
     parser.add_argument("--plans", type=int, default=20)
     parser.add_argument("--first", type=int, default=1)
+    parser.add_argument("--format", choices=list(WRITERS), default="glb")
     options = parser.parse_args()
     seeds = range(options.first, options.first + options.plans)
     results: dict[str, list[dict]] = defaultdict(list)
     with ProcessPoolExecutor(os.cpu_count()) as pool:
-        for name, result in pool.map(from_truth, seeds, chunksize=4):
+        for name, result in pool.map(
+            from_truth, [(seed, options.format) for seed in seeds], chunksize=4
+        ):
             results[name].append(result)
-        jobs = [(name, seed) for name in STYLES for seed in seeds]
+        jobs = [(name, seed, options.format) for name in STYLES for seed in seeds]
         for name, result in pool.map(from_drawing, jobs, chunksize=4):
             results[name].append(result)
     print(f"{'':28}built  closed solids  points right  worst  volume off  worst  overlaps")

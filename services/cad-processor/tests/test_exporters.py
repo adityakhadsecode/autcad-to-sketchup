@@ -1,13 +1,11 @@
 """The files for other programs, read again by readers that others wrote."""
 
-import collections
 import zipfile
 from datetime import UTC, datetime
 
 import collada
 import numpy as np
 import pytest
-import trimesh
 from collada.schema import ColladaValidator
 from lxml import etree
 
@@ -18,6 +16,7 @@ from app.exporters.scene import COLORS, offset
 from app.geometry.building import Building, build
 from app.schemas import model as m
 from app.schemas.ir import MM_PER_UNIT
+from evaluation.readers import READERS
 from tests.test_building import DIFFICULT, column, disturbed, with_heights
 from tests.test_plan import house, model, opening
 
@@ -68,62 +67,6 @@ def in_unit(building_model: m.BuildingModel, unit: str) -> m.BuildingModel:
     return building_model.model_copy(
         update={"unit": unit, "walls": walls, "heights": m.Heights(**heights)}
     )
-
-
-# --- Readers. All of them answer in the axes of the drawing and in metres. ---
-
-
-def read_dae(path) -> dict[str, trimesh.Trimesh]:
-    """What is in the scene, by the name of the component."""
-    document = collada.Collada(str(path))
-    assert document.assetInfo.unitmeter == 1.0
-    assert document.assetInfo.upaxis == "Z_UP"
-    found = {}
-    for bound in document.scene.objects("geometry"):
-        for part in bound.primitives():
-            assert bound.original.name not in found
-            found[bound.original.name] = part.vertex[part.vertex_index]
-    return {name: solid_of(triangles) for name, triangles in found.items()}
-
-
-def read_obj(path) -> dict[str, trimesh.Trimesh]:
-    """A reader of its own, because Trimesh joins or renames the objects."""
-    with zipfile.ZipFile(path) as archive:
-        assert archive.testzip() is None
-        assert archive.namelist() == ["building.obj", "building.mtl"]
-        lines = archive.read("building.obj").decode().splitlines()
-    points, found, name = [], collections.defaultdict(list), None
-    for line in lines:
-        kind, _, rest = line.partition(" ")
-        if kind == "o":
-            assert rest not in found
-            name = rest
-        elif kind == "v":
-            x, up, z = map(float, rest.split())
-            points.append((x, -z, up))
-        elif kind == "f":
-            corners = [points[int(corner.split("//")[0]) - 1] for corner in rest.split()]
-            # What every program does with polygons that are convex.
-            for i in range(1, len(corners) - 1):
-                found[name].append((corners[0], corners[i], corners[i + 1]))
-    return {name: solid_of(np.array(triangles)) for name, triangles in found.items()}
-
-
-def read_glb(path) -> dict[str, trimesh.Trimesh]:
-    scene = trimesh.load(path, file_type="glb")
-    turn = np.array([[1, 0, 0, 0], [0, 0, -1, 0], [0, 1, 0, 0], [0, 0, 0, 1]], dtype=float)
-    return {
-        mesh.metadata["name"].replace(" ", "_"): mesh.apply_transform(turn) for mesh in scene.dump()
-    }
-
-
-READERS = {"glb": read_glb, "dae": read_dae, "obj": read_obj}
-
-
-def solid_of(triangles: np.ndarray) -> trimesh.Trimesh:
-    mesh = trimesh.Trimesh(triangles.reshape(-1, 3), np.arange(len(triangles) * 3).reshape(-1, 3))
-    mesh.merge_vertices(digits_vertex=6)
-    return mesh
 
 
 # --- All formats ---
