@@ -1,4 +1,5 @@
-"""The 3D model: one closed solid for each wall, column and floor of a building model.
+"""The 3D model: one closed solid for each wall, column and floor of a building model, and for each
+flight and landing of its stairs.
 
 Heights and thicknesses come from the model. Whatever is missing there is asked for, not assumed.
 """
@@ -32,6 +33,7 @@ from app.geometry.plan import (
     wall_height,
 )
 from app.geometry.solid import Layer, Solid, stack
+from app.geometry.stairs import is_known, next_floor, stair_parts
 from app.schemas import model as m
 from app.schemas.ir import MM_PER_UNIT
 from app.schemas.solid import SolidGroup, SolidKind
@@ -53,6 +55,7 @@ KIND_NAMES: dict[SolidKind, tuple[str, str]] = {
     "wall": ("Wall", "Walls"),
     "column": ("Column", "Columns"),
     "slab": ("Floor", "Floors"),
+    "stair": ("Stair", "Stairs"),
 }
 HEIGHT_NAMES = {
     "wall": "the storey",
@@ -83,6 +86,8 @@ class Element:
     solid: Solid
     #: Openings of a wall, with their corners in the plan.
     openings: list[tuple[Cut, Polygon]] = field(default_factory=list)
+    #: The name of the stair, if this is only a part of one.
+    part_of: str | None = None
 
 
 @dataclass(frozen=True)
@@ -100,13 +105,15 @@ class Building:
         return MM_PER_UNIT[self.unit] / 1000.0
 
     def groups(self) -> list[SolidGroup]:
-        volumes: dict[SolidKind, list[float]] = defaultdict(list)
+        volumes: dict[SolidKind, float] = defaultdict(float)
+        names: dict[SolidKind, set[str]] = defaultdict(set)
         for element in self.elements:
-            volumes[element.kind].append(element.solid.volume * self.metres**3)
+            volumes[element.kind] += element.solid.volume * self.metres**3
+            names[element.kind].add(element.part_of or element.name)
         return [
-            SolidGroup(kind=kind, count=len(volumes[kind]), volume=sum(volumes[kind]))
+            SolidGroup(kind=kind, count=len(names[kind]), volume=volumes[kind])
             for kind in KIND_NAMES
-            if volumes[kind]
+            if names[kind]
         ]
 
     def size(self) -> tuple[float, float, float]:
@@ -171,8 +178,9 @@ def build(model: m.BuildingModel) -> Building:
         )
     if model.openings:
         notes.append("Doors and windows are openings, without leaves, frames or glass.")
-    if model.stairs:
-        notes.append(f"{plural(len(model.stairs), 'stair')} left out. Stairs are not built yet.")
+    stairs, left_out = _stairs(model, plan)
+    elements += stairs
+    notes += left_out
     return Building(model.unit, plan.origin, elements, len(model.openings), notes)
 
 
@@ -216,6 +224,53 @@ def _place(model: m.BuildingModel, element_id: str | None) -> str:
         return ""
     (x0, y0), (x1, y1) = wall.start, wall.end
     return f", at {(x0 + x1) / 2:.6g}, {(y0 + y1) / 2:.6g} in the drawing"
+
+
+# --- Stairs ---
+
+
+def _stairs(model: m.BuildingModel, plan: PlanGeometry) -> tuple[list[Element], list[str]]:
+    """Unlike walls, a stair that is not complete does not keep the others from being built."""
+    elements: list[Element] = []
+    unknown = without_height = 0
+    number = 0
+    for stair in model.stairs:
+        if not is_known(stair):
+            unknown += 1
+            continue
+        if next_floor(model, stair) is None:
+            without_height += 1
+            continue
+        number += 1
+        name = f"{KIND_NAMES['stair'][0]} {number}"
+        for part in stair_parts(model, stair, plan.origin, plan.solid):
+            if problems := part.solid.problems():
+                logger.error("invalid solid for %s: %s", stair.id, "; ".join(problems))
+                raise ProcessingError(
+                    "geometry_failed",
+                    f"“{name}” could not be built as a closed solid. Draw it again.",
+                )
+            elements.append(
+                Element(
+                    stair.id,
+                    "stair",
+                    f"{name} {part.name}".strip(),
+                    part.solid,
+                    part_of=name if part.name else None,
+                )
+            )
+    notes = []
+    if unknown:
+        notes.append(
+            f"{plural(unknown, 'stair')} left out, because the direction or the number of steps "
+            "is not set."
+        )
+    if without_height:
+        notes.append(
+            f"{plural(without_height, 'stair')} left out, because the height to the next floor "
+            "is not set."
+        )
+    return elements, notes
 
 
 # --- Walls and columns ---

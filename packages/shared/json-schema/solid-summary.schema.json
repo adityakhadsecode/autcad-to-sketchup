@@ -18,7 +18,8 @@
               "internal_wall",
               "wall",
               "column",
-              "slab"
+              "slab",
+              "stair"
             ]
           },
           "count": {

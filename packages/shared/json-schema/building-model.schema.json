@@ -95,6 +95,32 @@
               "type": "null"
             }
           ]
+        },
+        "stair": {
+          "default": null,
+          "anyOf": [
+            {
+              "type": "number",
+              "exclusiveMinimum": 0,
+              "maximum": 1000000000000
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "stair_slab": {
+          "default": null,
+          "anyOf": [
+            {
+              "type": "number",
+              "exclusiveMinimum": 0,
+              "maximum": 1000000000000
+            },
+            {
+              "type": "null"
+            }
+          ]
         }
       },
       "required": [
@@ -103,7 +129,9 @@
         "window_sill",
         "window_head",
         "opening",
-        "slab"
+        "slab",
+        "stair",
+        "stair_slab"
       ],
       "additionalProperties": false
     },
@@ -591,6 +619,132 @@
               }
             ]
           },
+          "flights": {
+            "default": [],
+            "maxItems": 10,
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "start": {
+                  "type": "array",
+                  "prefixItems": [
+                    {
+                      "type": "number",
+                      "minimum": -10000000000000,
+                      "maximum": 10000000000000
+                    },
+                    {
+                      "type": "number",
+                      "minimum": -10000000000000,
+                      "maximum": 10000000000000
+                    }
+                  ],
+                  "items": false,
+                  "minItems": 2,
+                  "maxItems": 2
+                },
+                "end": {
+                  "type": "array",
+                  "prefixItems": [
+                    {
+                      "type": "number",
+                      "minimum": -10000000000000,
+                      "maximum": 10000000000000
+                    },
+                    {
+                      "type": "number",
+                      "minimum": -10000000000000,
+                      "maximum": 10000000000000
+                    }
+                  ],
+                  "items": false,
+                  "minItems": 2,
+                  "maxItems": 2
+                },
+                "width": {
+                  "type": "number",
+                  "exclusiveMinimum": 0,
+                  "maximum": 1000000000000
+                },
+                "risers": {
+                  "anyOf": [
+                    {
+                      "type": "integer",
+                      "minimum": 2,
+                      "maximum": 200
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                }
+              },
+              "required": [
+                "start",
+                "end",
+                "width",
+                "risers"
+              ],
+              "additionalProperties": false
+            }
+          },
+          "landings": {
+            "default": [],
+            "maxItems": 9,
+            "type": "array",
+            "items": {
+              "minItems": 3,
+              "maxItems": 200,
+              "type": "array",
+              "items": {
+                "type": "array",
+                "prefixItems": [
+                  {
+                    "type": "number",
+                    "minimum": -10000000000000,
+                    "maximum": 10000000000000
+                  },
+                  {
+                    "type": "number",
+                    "minimum": -10000000000000,
+                    "maximum": 10000000000000
+                  }
+                ],
+                "items": false,
+                "minItems": 2,
+                "maxItems": 2
+              }
+            }
+          },
+          "up": {
+            "default": null,
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "forward",
+                  "backward"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "height": {
+            "default": null,
+            "anyOf": [
+              {
+                "type": "number",
+                "exclusiveMinimum": 0,
+                "maximum": 1000000000000
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "source": {
             "type": "object",
             "properties": {
@@ -637,6 +791,10 @@
           "id",
           "outline",
           "step_lines",
+          "flights",
+          "landings",
+          "up",
+          "height",
           "source"
         ],
         "additionalProperties": false

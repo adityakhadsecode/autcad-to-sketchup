@@ -10,7 +10,7 @@ from app.schemas.model import OpeningKind
 SCHEMA_VERSION = "1.1.0"
 
 ExportFormat = Literal["glb", "dae", "obj"]
-SolidKind = Literal["external_wall", "internal_wall", "wall", "column", "slab"]
+SolidKind = Literal["external_wall", "internal_wall", "wall", "column", "slab", "stair"]
 
 
 class CutOpening(Model):
@@ -24,6 +24,7 @@ class CutOpening(Model):
 class SolidExtras(Model):
     kind: SolidKind
     id: str | None = None
+    part_of: str | None = None
     openings: list[CutOpening] | None = None
 
 

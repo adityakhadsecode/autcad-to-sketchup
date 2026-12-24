@@ -9,14 +9,16 @@ import itertools
 import math
 from collections import defaultdict
 from collections.abc import Iterable, Sequence
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 
 import numpy as np
 import shapely
 from shapely import MultiPolygon, Point, Polygon, STRtree
 
+from app.geometry.axis import Axis, Vec, cross
 from app.geometry.diagnostics import plural
 from app.geometry.overlay import GRID_MM, difference, differences, union
+from app.geometry.stairs import stair_issues
 from app.schemas import model as m
 from app.schemas.ir import MM_PER_UNIT
 
@@ -30,59 +32,6 @@ MIN_ROOM_M2 = 0.4
 #: Corners sharper than this are cut off instead of running to a long point.
 MITRE_LIMIT = 4.0
 _PARALLEL = 1e-3
-
-Vec = tuple[float, float]
-
-
-def cross(a: Vec, b: Vec) -> float:
-    return a[0] * b[1] - a[1] * b[0]
-
-
-def dot(a: Vec, b: Vec) -> float:
-    return a[0] * b[0] + a[1] * b[1]
-
-
-@dataclass(frozen=True)
-class Axis:
-    """Centre line of a wall in local coordinates."""
-
-    start: Vec
-    end: Vec
-    #: Half the thickness; a hairline for walls whose thickness is unknown.
-    half: float
-    length: float = field(init=False)
-    direction: Vec = field(init=False)
-
-    def __post_init__(self) -> None:
-        dx, dy = self.end[0] - self.start[0], self.end[1] - self.start[1]
-        length = math.hypot(dx, dy)
-        object.__setattr__(self, "length", length)
-        object.__setattr__(self, "direction", (dx / length, dy / length) if length else (1.0, 0.0))
-
-    @property
-    def normal(self) -> Vec:
-        return (-self.direction[1], self.direction[0])
-
-    def at(self, along: float, across: float = 0.0) -> Vec:
-        (dx, dy), (nx, ny) = self.direction, self.normal
-        return (
-            self.start[0] + along * dx + across * nx,
-            self.start[1] + along * dy + across * ny,
-        )
-
-    def locate(self, point: Vec) -> tuple[float, float]:
-        """Position of a point along and across the wall."""
-        offset = (point[0] - self.start[0], point[1] - self.start[1])
-        return dot(offset, self.direction), dot(offset, self.normal)
-
-    def quad(self) -> Polygon:
-        return self.strip(0.0, self.length, self.half)
-
-    def strip(self, low: float, high: float, half: float) -> Polygon:
-        """The part between two places along the wall."""
-        return Polygon(
-            [self.at(low, -half), self.at(high, -half), self.at(high, half), self.at(low, half)]
-        )
 
 
 @dataclass
@@ -489,6 +438,7 @@ def resolve(model: m.BuildingModel, plan: PlanGeometry | None = None) -> m.Resol
         *_joint_issues(model, plan, mm),
         *_overlap_issues(model, plan),
         *_loose_ends(model, plan, mm),
+        *stair_issues(model, plan.origin, plan.solid),
         *room_issues,
     ]
     return m.Resolution(walls=walls, rooms=rooms, issues=issues, missing=missing_heights(model))

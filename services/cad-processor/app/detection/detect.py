@@ -16,10 +16,8 @@ from shapely import Point, Polygon, STRtree
 
 from app.detection.elements import (
     FoundColumn,
-    FoundStair,
     find_columns,
     find_room_names,
-    find_stairs,
 )
 from app.detection.linework import (
     ArcShape,
@@ -34,6 +32,7 @@ from app.detection.linework import (
 )
 from app.detection.marks import Mark, find_marks
 from app.detection.settings import DetectionSettings
+from app.detection.stairs import FoundStair, find_stairs
 from app.detection.strips import Strip, StripResult, Thicknesses, find_strips
 from app.detection.walls import FoundWall, WallBuilder
 from app.errors import ProcessingError
@@ -436,13 +435,25 @@ class _ModelBuilder:
         return m.Column(id=name, shape=shape, source=source)
 
     def _stair(self, name: str, stair: FoundStair) -> m.Stair:
-        evidence = [f"{stair.step_lines} parallel lines, {stair.tread:.0f} mm apart"]
-        outline = stair.outline.exterior.coords[:-1]
+        def ring(polygon: Polygon) -> list[Vec]:
+            return [self._scale.to_drawing((x, y)) for x, y in polygon.exterior.coords[:-1]]
+
         return m.Stair(
             id=name,
-            outline=[self._scale.to_drawing((x, y)) for x, y in outline],
+            outline=ring(stair.outline),
             step_lines=stair.step_lines,
-            source=self._source(stair.entity_ids, 0.9 if stair.named else 0.65, evidence),
+            flights=[
+                m.Flight(
+                    start=self._scale.to_drawing(run.axis.start),
+                    end=self._scale.to_drawing(run.axis.end),
+                    width=self._scale.length(run.width),
+                    risers=run.risers,
+                )
+                for run in stair.flights
+            ],
+            landings=[ring(landing) for landing in stair.landings],
+            up=stair.up,
+            source=self._source(stair.entity_ids, stair.confidence, stair.evidence),
         )
 
     def rooms(self, model: m.BuildingModel, spaces: Sequence[Polygon]) -> list[m.Room]:

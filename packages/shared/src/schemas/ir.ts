@@ -126,6 +126,8 @@ export const polylineSchema = z.object({
   bulges: z.array(z.number()).nullable(),
   /** Constant drawn width. Walls are sometimes drawn as one wide polyline. Null when zero or varying. */
   width: z.number().positive().nullable(),
+  /** Drawn width at the start and end of each segment, if it varies. Arrow heads are often drawn like this. */
+  widths: z.array(z.tuple([z.number().nonnegative(), z.number().nonnegative()])).nullable().default(null),
   closed: z.boolean(),
   /** `flag`: closed in the file. `coincident`: first and last vertex are the same point. */
   closure: z.enum(["flag", "coincident", "open"]),

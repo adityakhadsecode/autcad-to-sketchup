@@ -3,9 +3,9 @@
 Lengths and coordinates are in drawing units. A value the drawing does not show is None.
 """
 
-from typing import Annotated, Literal, get_args
+from typing import Annotated, Literal, Self, get_args
 
-from pydantic import Field
+from pydantic import Field, model_validator
 
 from app.schemas.ir import LayerCategory, Model, Unit
 
@@ -79,11 +79,33 @@ class Column(Model):
     source: Source
 
 
+class Flight(Model):
+    start: Point
+    end: Point
+    width: Length
+    risers: Annotated[int, Field(ge=2, le=200)] | None
+
+
+Outline = Annotated[list[Point], Field(min_length=3, max_length=200)]
+
+
 class Stair(Model):
     id: Id
-    outline: list[Point] = Field(min_length=3, max_length=200)
+    outline: Outline
     step_lines: Annotated[int, Field(gt=0)] | None
+    flights: list[Flight] = Field(default_factory=list, max_length=10)
+    landings: list[Outline] = Field(default_factory=list, max_length=9)
+    up: Literal["forward", "backward"] | None = None
+    height: Length | None = None
     source: Source
+
+    @model_validator(mode="after")
+    def _connected(self) -> Self:
+        if len(self.landings) != max(len(self.flights) - 1, 0):
+            raise ValueError("a stair needs a landing between every two flights")
+        if any(flight.start == flight.end for flight in self.flights):
+            raise ValueError("a flight has no length")
+        return self
 
 
 class Room(Model):
@@ -100,6 +122,8 @@ class Heights(Model):
     window_head: Length | None = None
     opening: Length | None = None
     slab: Length | None = None
+    stair: Length | None = None
+    stair_slab: Length | None = None
 
 
 class BuildingModel(Model):
@@ -128,6 +152,9 @@ IssueCode = Literal[
     "room_not_enclosed",
     "door_without_wall",
     "curved_wall",
+    "stair_incomplete",
+    "stair_steps",
+    "stair_in_wall",
 ]
 
 

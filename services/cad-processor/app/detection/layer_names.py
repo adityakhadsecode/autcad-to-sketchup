@@ -108,6 +108,9 @@ def _classify(name: str, index) -> tuple[LayerCategory | None, list[str]]:
     for category in _REPRESENTATION:
         if category in categories:
             return category, evidence
+    if len(categories) == 2 and "slab" in categories:
+        # "Floor" is also just where something is, as in A-FLOR-STRS or "First floor walls".
+        categories.remove("slab")
     if len(categories) == 1:
         return categories[0], evidence
     return None, evidence

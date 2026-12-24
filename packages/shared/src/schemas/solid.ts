@@ -9,7 +9,14 @@ export const exportFormatSchema = z.enum(["glb", "dae", "obj"]);
 export type ExportFormat = z.infer<typeof exportFormatSchema>;
 
 /** `wall`: a wall for which the plan does not show whether it is external. */
-export const solidKindSchema = z.enum(["external_wall", "internal_wall", "wall", "column", "slab"]);
+export const solidKindSchema = z.enum([
+  "external_wall",
+  "internal_wall",
+  "wall",
+  "column",
+  "slab",
+  "stair",
+]);
 export type SolidKind = z.infer<typeof solidKindSchema>;
 
 /** What the GLB file says about each solid, in the `extras` of its node. */
@@ -17,6 +24,8 @@ export const solidExtrasSchema = z.object({
   kind: solidKindSchema,
   /** The element of the building model. Floors are not in the model, so they have none. */
   id: idSchema.optional(),
+  /** Name of the whole, if this is only a part of it: a flight or a landing of a stair. */
+  part_of: z.string().max(100).optional(),
   /** The openings of a wall as they were cut, in the coordinates of its mesh. */
   openings: z
     .array(
@@ -35,10 +44,11 @@ export type SolidExtras = z.infer<typeof solidExtrasSchema>;
 
 export const solidSummarySchema = z.object({
   schema_version: z.literal(SOLID_SCHEMA_VERSION),
-  /** Only kinds that occur. Every element is a closed solid of its own. */
+  /** Only kinds that occur. Every element is a closed solid of its own; stairs are several. */
   groups: z.array(
     z.object({
       kind: solidKindSchema,
+      /** Elements, not solids. */
       count: z.int().positive(),
       /** In cubic metres, without the openings. */
       volume: z.number().positive(),

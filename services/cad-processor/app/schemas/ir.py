@@ -102,6 +102,7 @@ class Polyline(EntityBase):
     coordinates: list[Point] = Field(min_length=2)
     bulges: list[float] | None
     width: float | None
+    widths: list[tuple[float, float]] | None = None
     closed: bool
     closure: Literal["flag", "coincident", "open"]
 

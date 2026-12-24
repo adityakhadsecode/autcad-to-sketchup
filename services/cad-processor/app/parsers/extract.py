@@ -88,6 +88,14 @@ def _readable(entity: DXFGraphic, angle: float, halign: str, valign: str) -> tup
     return angle - 180 if angle > 0 else angle + 180, flipped, valign
 
 
+def _varying(widths: list[tuple[float, float]]) -> list[tuple[float, float]] | None:
+    """Widths at the start and end of each segment. None if they are all the same."""
+    values = {value for pair in widths for value in pair}
+    if len(values) < 2 or not all(math.isfinite(value) and value >= 0 for value in values):
+        return None
+    return widths
+
+
 class InvalidGeometry(Exception):
     """The entity has no usable shape, for example a line of zero length."""
 
@@ -301,6 +309,7 @@ class Extractor:
         bulges: list[float] | None,
         width: float | None,
         closed: bool,
+        widths: list[tuple[float, float]] | None = None,
     ) -> ir.Polyline:
         if len(set(points)) < 2:
             raise InvalidGeometry
@@ -314,6 +323,7 @@ class Extractor:
             # The closing vertex is repeated; drop it so every outline has the same form.
             points = points[:-1]
             bulges = bulges[:-1] if bulges else None
+            widths = widths[:-1] if widths else None
             closure = "flag" if closed else "coincident"
             closed = True
         return ir.Polyline(
@@ -321,6 +331,7 @@ class Extractor:
             coordinates=points,
             bulges=bulges,
             width=width,
+            widths=widths if width is None else None,
             closed=closed,
             closure=closure,
         )
@@ -340,6 +351,7 @@ class Extractor:
             [row[4] for row in rows],
             width if width and width > 0 and math.isfinite(width) else None,
             entity.closed,
+            _varying([(row[2], row[3]) for row in rows]),
         )
 
     def _polyline(self, entity: DXFGraphic, base: dict) -> ir.Entity:
@@ -356,6 +368,12 @@ class Extractor:
             [vertex.dxf.get("bulge", 0.0) for vertex in vertices],
             width if width and width > 0 and math.isfinite(width) else None,
             entity.is_closed,
+            _varying(
+                [
+                    (vertex.dxf.get("start_width", 0.0), vertex.dxf.get("end_width", 0.0))
+                    for vertex in vertices
+                ]
+            ),
         )
 
     def _arc(self, entity: DXFGraphic, base: dict) -> ir.Entity:

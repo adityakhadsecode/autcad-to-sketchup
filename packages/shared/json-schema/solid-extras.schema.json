@@ -9,13 +9,18 @@
         "internal_wall",
         "wall",
         "column",
-        "slab"
+        "slab",
+        "stair"
       ]
     },
     "id": {
       "type": "string",
       "minLength": 1,
       "maxLength": 64
+    },
+    "part_of": {
+      "type": "string",
+      "maxLength": 100
     },
     "openings": {
       "type": "array",

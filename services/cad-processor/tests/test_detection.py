@@ -2,14 +2,19 @@
 
 import math
 from collections import Counter
+from dataclasses import replace
 
 import pytest
 from ezdxf.document import Drawing
+from shapely import Polygon
 
 from app.detection.detect import detect
+from app.pipeline import parse_drawing
 from app.schemas import model as m
 from evaluation.__main__ import STYLES, run
 from evaluation.score import Score
+from evaluation.stairs import detect_case, judge, random_case
+from tests.conftest import SAMPLES
 
 
 def line(doc: Drawing, start, end, layer="A-WALL") -> None:
@@ -327,3 +332,39 @@ def test_random_plans(style):
     # Without a thickness, the area of a small room is too large to count as right.
     rough = hard or style == "single lines"
     assert min(total.rooms.recall, total.rooms.precision) >= (0.7 if rough else 0.9)
+
+
+# --- Stairs ---
+
+
+@pytest.mark.parametrize("first", range(0, 120, 10))
+def test_stairs_are_found_however_they_are_drawn(tmp_path, first):
+    for seed in range(first, first + 10):
+        case = random_case(seed)
+        found = judge(case, detect_case(case, tmp_path).model)
+        assert found.pop("form") == "right", seed
+        # Nothing in the drawing says which way is up: then the result does not claim to know.
+        direction = "missing" if case.sign == "none" else "right"
+        assert found == {"direction": direction} | ({"landing": "right"} if case.landings else {})
+
+
+def test_an_arrow_alone_is_only_a_suggestion(tmp_path):
+    case = next(case for case in map(random_case, range(99)) if case.sign == "arrow")
+    alone = detect_case(case, tmp_path).model.stairs[0]
+    said = detect_case(replace(case, sign="up"), tmp_path).model.stairs[0]
+    assert (alone.up, said.up) == ("forward", "forward")
+    assert alone.source.confidence < 0.7 <= said.source.confidence
+    assert "In most countries, it points up" in " ".join(alone.source.evidence)
+
+
+def test_the_stair_of_the_sample_house():
+    drawing = parse_drawing(SAMPLES / "house.dxf")
+    result = detect(drawing, m.DetectionOptions(unit="m"))
+    assert result.resolution.issues == []
+    (stair,) = result.model.stairs
+    assert [flight.risers for flight in stair.flights] == [8, 8]
+    assert stair.flights[0].start == pytest.approx((5.1, 4.2))
+    assert stair.flights[1].end == pytest.approx((4.0, 4.2))
+    # The landing reaches the wall behind it, although there is a window.
+    assert Polygon(stair.landings[0]).bounds == pytest.approx((3.5, 6.16, 5.6, 7.26))
+    assert stair.up == "forward"

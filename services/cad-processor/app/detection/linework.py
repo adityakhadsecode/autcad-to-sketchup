@@ -4,6 +4,7 @@ Everything here is in millimetres, relative to the middle of the drawing, so tol
 same in every drawing and large map coordinates cost no precision. `Scale` converts results back.
 """
 
+import itertools
 import math
 from collections import Counter, defaultdict
 from collections.abc import Iterable
@@ -129,6 +130,8 @@ class Linework:
     rings: list[Ring] = field(default_factory=list)
     bands: list[Band] = field(default_factory=list)
     labels: list[Label] = field(default_factory=list)
+    #: Lines that end in a point: arrow heads drawn with the width of a polyline. From wide to thin.
+    tapers: list[tuple[Vec, Vec, Item]] = field(default_factory=list)
     blocks: dict[str, Block] = field(default_factory=dict)
 
 
@@ -336,6 +339,13 @@ def _add_segment(result: Linework, start: Vec, end: Vec, item: Item) -> None:
 def _add_polyline(result: Linework, entity: ir.Polyline, item: Item, scale: Scale) -> None:
     mm = scale.mm_per_unit
     wide = entity.width is not None and entity.width * mm > 1.0
+    points = entity.coordinates + (entity.coordinates[:1] if entity.closed else [])
+    for (start, end), (first, last) in zip(
+        itertools.pairwise(points), entity.widths or [], strict=False
+    ):
+        if max(first, last) * mm > 20.0 and min(first, last) < 0.2 * max(first, last):
+            wide_end, thin_end = (start, end) if first > last else (end, start)
+            result.tapers.append((scale.to_mm(wide_end), scale.to_mm(thin_end), item))
     for start, end, bulge in segments(entity.coordinates, entity.bulges, entity.closed):
         first, second = scale.to_mm(start), scale.to_mm(end)
         if bulge != 0.0 and start != end:

@@ -38,7 +38,9 @@ def _extras(element: Element, scale: float) -> SolidExtras:
         )
         for cut, outline in element.openings
     ]
-    return SolidExtras(kind=element.kind, id=element.id, openings=openings or None)
+    return SolidExtras(
+        kind=element.kind, id=element.id, part_of=element.part_of, openings=openings or None
+    )
 
 
 def write_glb(building: Building, target: Path) -> None:

@@ -2,6 +2,7 @@
 
 apartment.dxf  A clean plan in millimetres, layered the AIA way.
 messy.dxf      The same walls as loose lines, with no unit and one of each common drafting problem.
+house.dxf      The ground floor of a small house in metres, with a stair that turns around.
 """
 
 from pathlib import Path
@@ -59,9 +60,9 @@ def rectangle(x: float, y: float, width: float, depth: float) -> Polygon:
     return box(x, y, x + width, y + depth)
 
 
-def wall_outlines() -> list[Polygon]:
-    solid = unary_union([rectangle(*wall) for wall in WALLS])
-    openings = unary_union([rectangle(*item[-1]) for item in (*DOORS, *WINDOWS)])
+def wall_outlines(walls=WALLS, cuts=(*DOORS, *WINDOWS)) -> list[Polygon]:
+    solid = unary_union([rectangle(*wall) for wall in walls])
+    openings = unary_union([rectangle(*item[-1]) for item in cuts])
     remaining = solid - openings
     parts = remaining.geoms if isinstance(remaining, MultiPolygon) else [remaining]
     return sorted(parts, key=lambda part: part.bounds)
@@ -254,9 +255,95 @@ def messy() -> Drawing:
     return doc
 
 
+# Ground floor of the house, in millimetres. It is drawn in metres.
+HOUSE_WALLS = [
+    (0, 0, 9000, 240),
+    (0, 7260, 9000, 240),
+    (0, 0, 240, 7500),
+    (8760, 0, 240, 7500),
+    (240, 3000, 8520, 120),
+    (3380, 3120, 120, 4140),
+    (5600, 3120, 120, 4140),
+]
+# (hinge x, hinge y, start angle of the swing, width, opening rectangle)
+HOUSE_DOORS = [
+    (1400, 240, 0, 1000, (1400, 0, 1000, 240)),
+    (4100, 3000, 270, 900, (4100, 3000, 900, 120)),
+    (3380, 3250, 90, 800, (3380, 3250, 120, 800)),
+    (5720, 3250, 0, 800, (5600, 3250, 120, 800)),
+]
+HOUSE_WINDOWS = [
+    (3600, 0, 1600, 240),
+    (6600, 0, 1400, 240),
+    (0, 4700, 240, 1400),
+    (8760, 4700, 240, 1400),
+    (4100, 7260, 900, 240),
+]
+HOUSE_ROOMS = [("LIVING", 4600, 1600), ("KITCHEN", 1800, 5000), ("STUDY", 7300, 5000)]
+#: Two flights of 8 steps with 28 cm treads: (middle, bottom, top). The landing is 1.10 m deep.
+HOUSE_FLIGHTS = [(5100, 4200, 6160), (4000, 4200, 6160)]
+
+
+def house() -> Drawing:
+    doc = ezdxf.new("R2018", setup=True, units=6)
+    doc.header["$MEASUREMENT"] = 1
+    for name, color in {
+        "A-WALL": 7,
+        "A-DOOR": 30,
+        "A-GLAZ": 4,
+        "A-FLOR-STRS": 3,
+        "A-ANNO-TEXT": 2,
+    }.items():
+        doc.layers.add(name, color=color)
+    msp = doc.modelspace()
+
+    def m(*point: float) -> tuple[float, float]:
+        return round(point[0] / 1000, 6), round(point[1] / 1000, 6)
+
+    def line(start, end, layer: str) -> None:
+        msp.add_line(m(*start), m(*end), dxfattribs={"layer": layer})
+
+    cuts = [*HOUSE_DOORS, *((window,) for window in HOUSE_WINDOWS)]
+    for polygon in wall_outlines(HOUSE_WALLS, cuts):
+        for ring in rings(polygon):
+            points = [m(*point) for point in ring]
+            msp.add_lwpolyline(points, close=True, dxfattribs={"layer": "A-WALL"})
+    for x, y, angle, width, _ in HOUSE_DOORS:
+        door = {"layer": "A-DOOR"}
+        msp.add_arc(m(x, y), width / 1000, angle, angle + 90, dxfattribs=door)
+        across = angle in (0, 180)
+        end = (x, y + width) if across else (x, y + width if angle < 180 else y - width)
+        line((x, y), end, "A-DOOR")
+    for x, y, width, depth in HOUSE_WINDOWS:
+        corners = [m(x, y), m(x + width, y), m(x + width, y + depth), m(x, y + depth)]
+        msp.add_lwpolyline(corners, close=True, dxfattribs={"layer": "A-GLAZ"})
+        if width > depth:
+            line((x, y + depth / 2), (x + width, y + depth / 2), "A-GLAZ")
+        else:
+            line((x + width / 2, y), (x + width / 2, y + depth), "A-GLAZ")
+
+    stair = "A-FLOR-STRS"
+    for x, bottom, top in HOUSE_FLIGHTS:
+        for step in range(8):
+            y = bottom + step * (top - bottom) / 7
+            line((x - 500, y), (x + 500, y), stair)
+    # The railing between the flights.
+    for x in (4500, 4600):
+        line((x, 4200), (x, 6160), stair)
+    way = [(5100, 4300), (5100, 6710), (4000, 6710), (4000, 4300)]
+    msp.add_lwpolyline([m(*point) for point in way], dxfattribs={"layer": stair})
+    line((4000, 4300), (3930, 4480), stair)
+    line((4000, 4300), (4070, 4480), stair)
+    for text, x, y, height in [("UP", 5100, 4050, 0.15), *((*room, 0.22) for room in HOUSE_ROOMS)]:
+        msp.add_text(
+            text, height=height, dxfattribs={"layer": "A-ANNO-TEXT", "style": "OpenSans"}
+        ).set_placement(m(x, y), align=TextEntityAlignment.MIDDLE_CENTER)
+    return doc
+
+
 def main() -> None:
     SAMPLES.mkdir(exist_ok=True)
-    for name, build in (("apartment", apartment), ("messy", messy)):
+    for name, build in (("apartment", apartment), ("messy", messy), ("house", house)):
         path = SAMPLES / f"{name}.dxf"
         build().saveas(path)
         print(path.relative_to(SAMPLES.parent), f"{path.stat().st_size / 1024:.0f} KB")

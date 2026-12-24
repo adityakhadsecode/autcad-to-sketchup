@@ -1,18 +1,17 @@
-"""Finds columns, stairs and room names."""
+"""Finds columns and room names."""
 
 import math
 import re
 from collections import defaultdict
 from collections.abc import Sequence
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 
 import shapely
 from shapely import Polygon
 
 from app.detection.layer_names import without_accents
-from app.detection.linework import Item, Label, Linework, Segment, Vec
+from app.detection.linework import Item, Label, Linework, Vec
 from app.detection.settings import DetectionSettings
-from app.detection.strips import find_frames
 from app.geometry.plan import containing
 
 # --- Columns ---
@@ -49,7 +48,7 @@ def find_columns(linework: Linework, settings: DetectionSettings) -> list[FoundC
             if named
             else f"Filled {width:.0f} × {depth:.0f} mm shape"
         )
-        column = FoundColumn(polygon, ring.circle, [_source(ring.item)], named, evidence)
+        column = FoundColumn(polygon, ring.circle, [source_of(ring.item)], named, evidence)
         # Columns are often drawn twice: an outline and a hatch.
         cells = _cells(polygon)
         near = (item for cell in cells for item in places[cell])
@@ -75,7 +74,7 @@ def _cells(polygon: Polygon, size: float = 2000.0) -> list[tuple[int, int]]:
     ]
 
 
-def _source(item: Item) -> str:
+def source_of(item: Item) -> str:
     return item.owner or item.id
 
 
@@ -89,99 +88,6 @@ def _sides(polygon: Polygon) -> tuple[float, float]:
     corners = list(shapely.minimum_rotated_rectangle(polygon).exterior.coords)
     a, b = math.dist(corners[0], corners[1]), math.dist(corners[1], corners[2])
     return min(a, b), max(a, b)
-
-
-# --- Stairs ---
-
-
-@dataclass
-class FoundStair:
-    outline: Polygon
-    step_lines: int
-    entity_ids: list[str]
-    named: bool
-    tread: float
-    segments: list[Segment] = field(default_factory=list)
-
-
-def find_stairs(linework: Linework, settings: DetectionSettings) -> list[FoundStair]:
-    """Runs of parallel lines of the same length at the same distance."""
-    stairs = []
-    for named in (True, False):
-        pool = [
-            segment
-            for segment in linework.segments
-            if (segment.item.role == "stair" if named else segment.item.role is None)
-            and 500.0 <= segment.length <= 6000.0
-        ]
-        minimum = 3 if named else 5
-        for frame, group in find_frames(pool):
-            rows = []
-            for index in group:
-                (s0, rho0), (s1, rho1) = (
-                    frame.project(pool[index].start),
-                    frame.project(pool[index].end),
-                )
-                rows.append((round(min(s0, s1) / 50.0), (rho0 + rho1) / 2.0, s0, s1, index))
-            for run in _even_runs(rows, settings, minimum):
-                low = min(min(row[2], row[3]) for row in run)
-                high = max(max(row[2], row[3]) for row in run)
-                corners = [
-                    frame.point(low, run[0][1]),
-                    frame.point(high, run[0][1]),
-                    frame.point(high, run[-1][1]),
-                    frame.point(low, run[-1][1]),
-                ]
-                members = [pool[row[4]] for row in run]
-                stairs.append(
-                    FoundStair(
-                        outline=Polygon(corners),
-                        step_lines=len(run),
-                        entity_ids=list(dict.fromkeys(_source(item.item) for item in members)),
-                        named=named,
-                        tread=(run[-1][1] - run[0][1]) / (len(run) - 1),
-                        segments=members,
-                    )
-                )
-    # The lines beside the steps form a second, coarser grid; the larger set of steps is the stair.
-    stairs.sort(key=lambda stair: -stair.step_lines)
-    result: list[FoundStair] = []
-    for stair in stairs:
-        if not any(stair.outline.intersection(o.outline).area > 0 for o in result):
-            result.append(stair)
-    return result
-
-
-def _even_runs(rows: list[tuple], settings: DetectionSettings, minimum: int) -> list[list[tuple]]:
-    result = []
-    rows = sorted(rows)
-    start = 0
-    for end in range(1, len(rows) + 1):
-        if end < len(rows) and rows[end][0] - rows[end - 1][0] <= 1:
-            continue
-        lines: list[tuple] = []
-        for row in sorted(rows[start:end], key=lambda item: item[1]):
-            if not lines or row[1] - lines[-1][1] > 5.0:
-                lines.append(row)
-        start = end
-        run = lines[:1]
-        for row in lines[1:]:
-            step = row[1] - run[-1][1]
-            same = len(run) < 2 or abs(step - (run[1][1] - run[0][1])) <= 0.06 * step + 2.0
-            longest = abs(run[0][3] - run[0][2])
-            if (
-                settings.min_tread <= step <= settings.max_tread
-                and same
-                and abs(abs(row[3] - row[2]) - longest) <= 100.0
-            ):
-                run.append(row)
-                continue
-            if len(run) >= minimum:
-                result.append(run)
-            run = [row]
-        if len(run) >= minimum:
-            result.append(run)
-    return result
 
 
 # --- Room names ---
@@ -255,7 +161,7 @@ def find_room_names(labels: Sequence[Label], spaces: Sequence[Polygon]) -> list[
         known = [item for item in here if item[2]]
         if known:
             rooms += [
-                FoundRoom(name, label.position, _source(label.item), 0.9, "Text in the drawing")
+                FoundRoom(name, label.position, source_of(label.item), 0.9, "Text in the drawing")
                 for label, name, _, _ in _without_repeats(known)
             ]
         elif here:
@@ -263,7 +169,7 @@ def find_room_names(labels: Sequence[Label], spaces: Sequence[Polygon]) -> list[
             label, name, _, _ = max(here, key=lambda item: item[0].height)
             if len(name) >= 3 and len(name.split()) <= 4:
                 rooms.append(
-                    FoundRoom(name, label.position, _source(label.item), 0.5, "Largest text here")
+                    FoundRoom(name, label.position, source_of(label.item), 0.5, "Largest text here")
                 )
     return rooms
 

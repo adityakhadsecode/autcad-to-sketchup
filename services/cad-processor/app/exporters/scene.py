@@ -10,6 +10,7 @@ COLORS: dict[SolidKind, tuple[int, int, int]] = {
     "wall": (225, 221, 214),
     "column": (168, 172, 178),
     "slab": (150, 146, 140),
+    "stair": (196, 178, 150),
 }
 #: Drawings at survey coordinates are moved by whole kilometres. Floors of one building drawn in
 #: different files usually move by the same amount, so they still fit on each other.

@@ -88,12 +88,34 @@ export const columnSchema = z.object({
 });
 export type Column = z.infer<typeof columnSchema>;
 
-/** Position of a stair. Only its outline is known; steps are modelled in a later phase. */
+/** A straight run of steps. */
+export const flightSchema = z.object({
+  /** Middle of the first and of the last step line, where the flight meets the floor or a landing. */
+  start: coordinateSchema,
+  end: coordinateSchema,
+  width: lengthSchema,
+  /** Steps up, with the last one onto the landing or floor. As many as there are step lines. */
+  risers: z.int().min(2).max(200).nullable(),
+});
+export type Flight = z.infer<typeof flightSchema>;
+
+const outlineSchema = z.array(coordinateSchema).min(3).max(200);
+
+/** A stair that starts on this floor and goes up to the next one. */
 export const stairSchema = z.object({
   id: idSchema,
-  outline: z.array(coordinateSchema).min(3).max(200),
+  /** The place it takes up. */
+  outline: outlineSchema,
   /** Lines counted in the drawing, or null for a stair drawn by a person. */
   step_lines: z.int().positive().nullable(),
+  /** In the order in which they are walked, up or down. Empty: only the place is known. */
+  flights: z.array(flightSchema).max(10).default([]),
+  /** What connects each flight with the next one, so there is one landing less than flights. */
+  landings: z.array(outlineSchema).max(9).default([]),
+  /** `forward`: up in the order of the flights, from start to end. Null: the drawing does not say. */
+  up: z.enum(["forward", "backward"]).nullable().default(null),
+  /** Height from this floor to the next. Null: `heights.stair`. */
+  height: lengthSchema.nullable().default(null),
   source: sourceSchema,
 });
 export type Stair = z.infer<typeof stairSchema>;
@@ -118,6 +140,10 @@ export const heightsSchema = z.object({
   opening: lengthSchema.nullable().default(null),
   /** Thickness of the floor below the walls. Null: the 3D model gets no floor. */
   slab: lengthSchema.nullable().default(null),
+  /** From this floor to the next one, for all stairs. Null: the 3D model gets no stairs. */
+  stair: lengthSchema.nullable().default(null),
+  /** Thickness of flights and landings. Null: stairs are solid down to the floor. */
+  stair_slab: lengthSchema.nullable().default(null),
 });
 export type Heights = z.infer<typeof heightsSchema>;
 
@@ -149,6 +175,14 @@ export const buildingModelSchema = z.object({
   for (const [index, { start, end }] of model.walls.entries()) {
     if (start[0] === end[0] && start[1] === end[1]) fail(["walls", index], "A wall has no length.");
   }
+  for (const [index, { flights, landings }] of model.stairs.entries()) {
+    if (landings.length !== Math.max(flights.length - 1, 0)) {
+      fail(["stairs", index, "landings"], "A stair needs a landing between every two flights.");
+    }
+    for (const { start, end } of flights) {
+      if (start[0] === end[0] && start[1] === end[1]) fail(["stairs", index], "A flight has no length.");
+    }
+  }
 });
 export type BuildingModel = z.infer<typeof buildingModelSchema>;
 
@@ -171,6 +205,9 @@ export const modelIssueCodeSchema = z.enum([
   "room_not_enclosed",
   "door_without_wall",
   "curved_wall",
+  "stair_incomplete",
+  "stair_steps",
+  "stair_in_wall",
 ]);
 export type ModelIssueCode = z.infer<typeof modelIssueCodeSchema>;
 

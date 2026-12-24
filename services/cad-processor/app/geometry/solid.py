@@ -1,4 +1,4 @@
-"""Closed solids from stacked plan areas.
+"""Closed solids from stacked plan areas, and from side views.
 
 Everything in a storey is a pile of horizontal layers: between two heights, a wall covers one area
 of the plan, with gaps where its doors and windows are. This module turns such a pile into one
@@ -143,6 +143,49 @@ def stack(layers: Sequence[Layer], grid: float) -> Solid | None:
     for chain, exposed in _sides(cells, filled):
         faces += _side_faces(cells.points, levels, chain, exposed)
     return _assemble(cells.points, levels, faces, grid, sum(layer.volume for layer in layers))
+
+
+def extrude(
+    profile: Sequence[Vec2],
+    at: Callable[[float, float], Vec2],
+    low: float,
+    high: float,
+    grid: float,
+) -> Solid:
+    """The solid with this side view: distance along a line and height, counter-clockwise.
+
+    `at` gives the place in the plan of a distance along the line and to its left. The solid reaches
+    from `low` to `high` across.
+    """
+    count = len(profile)
+    corners = [(*at(along, across), up) for across in (low, high) for along, up in profile]
+    ahead = np.subtract(at(1.0, 0.0), at(0.0, 0.0))
+    left = (-ahead[1], ahead[0], 0.0)
+    keys = [(index, 0) for index in range(count)]
+    side = _triangulate([keys], lambda key: profile[key[0]], lambda key: key[0], 4.0 * grid)
+
+    # The right side is seen from outside with the line going to the right, the left one mirrored.
+    faces = [
+        Face([list(range(count))], (-left[0], -left[1], 0.0)),
+        Face([[count + index for index in reversed(range(count))]], left),
+    ]
+    triangles = side + [(count + a, count + c, count + b) for a, b, c in side]
+    face_of = [0] * len(side) + [1] * len(side)
+    for here, (start, end) in enumerate(itertools.pairwise([*profile, profile[0]])):
+        there, length = (here + 1) % count, math.dist(start, end)
+        out, up = (end[1] - start[1]) / length, (start[0] - end[0]) / length
+        loop = [here, count + here, count + there, there]
+        faces.append(Face([loop], (float(ahead[0] * out), float(ahead[1] * out), up)))
+        triangles += [(loop[0], loop[1], loop[2]), (loop[0], loop[2], loop[3])]
+        face_of += [len(faces) - 1] * 2
+    return Solid(
+        vertices=np.round(np.array(corners) / grid) * grid,
+        faces=faces,
+        triangles=np.array(triangles, dtype=np.int64),
+        face_of=np.array(face_of, dtype=np.int64),
+        expected_volume=_area(profile) * (high - low),
+        grid=grid,
+    )
 
 
 def _mirrored(points: list[Vec2], mirror: bool) -> Callable[[Key], Vec2]:

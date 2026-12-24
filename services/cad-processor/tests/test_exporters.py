@@ -19,6 +19,7 @@ from app.schemas.ir import MM_PER_UNIT
 from evaluation.readers import READERS
 from tests.test_building import DIFFICULT, column, disturbed, with_heights
 from tests.test_plan import house, model, opening
+from tests.test_stairs import flight, stair
 
 #: Both come from inside pycollada.
 pytestmark = [
@@ -35,6 +36,9 @@ NAMES = [
     "Internal_wall_1",
     "Column_1",
     "Floor_1",
+    "Stair_1_flight_1",
+    "Stair_1_landing_1",
+    "Stair_1_flight_2",
 ]
 
 
@@ -44,8 +48,17 @@ def everything(origin=(0.0, 0.0), angle=0.0) -> Building:
         opening("door", "inner", 1000, 900),
         opening("window", "o0", 1500, 1200, "window"),
     ]
-    columns = [column("post", origin[0] + 1500, origin[1] + 2000)] if not angle else []
-    return build(with_heights(model(house(origin, angle), openings, columns), slab=200))
+    plan = with_heights(model(house(origin, angle), openings), slab=200, stair=3200, stair_slab=150)
+    if not angle:
+        x, y = origin
+        plan.columns.append(column("post", x + 1500, y + 2000))
+        flights = [
+            flight((x + 600, y + 300), (x + 600, y + 1700), risers=6),
+            flight((x + 1100, y + 2700), (x + 2500, y + 2700), width=800, risers=6),
+        ]
+        landing = [(100, 1700), (1100, 1700), (1100, 3100), (100, 3100)]
+        plan.stairs.append(stair(flights, [[(x + a, y + b) for a, b in landing]]))
+    return build(plan)
 
 
 def in_unit(building_model: m.BuildingModel, unit: str) -> m.BuildingModel:
@@ -201,6 +214,7 @@ def test_every_element_is_a_component_in_its_group(tmp_path):
         "Internal_walls": ["Internal_wall_1"],
         "Columns": ["Column_1"],
         "Floors": ["Floor_1"],
+        "Stairs": ["Stair_1_flight_1", "Stair_1_landing_1", "Stair_1_flight_2"],
     }
     # Definitions come before what refers to them. Blender ignores the reference otherwise.
     space = {"c": NAMESPACE}
@@ -225,6 +239,7 @@ def test_each_kind_has_a_material_in_every_format(tmp_path):
         "Internal_wall": [*COLORS["internal_wall"]],
         "Column": [*COLORS["column"]],
         "Floor": [*COLORS["slab"]],
+        "Stair": [*COLORS["stair"]],
     }
     assert shown == expected
     used = {
