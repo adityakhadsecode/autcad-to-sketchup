@@ -35,7 +35,7 @@ export function PlanToolbar({ editor, state, underlay, onUnderlay }: {
               }`}
             >
               <Icon name={tool} />
-              <span className="max-lg:sr-only">{label}</span>
+              <span className="max-[69rem]:sr-only">{label}</span>
             </button>
           );
         })}

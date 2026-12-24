@@ -241,7 +241,8 @@ export function Choice<T extends string>({ label, labelledBy, value, options, on
           type="button"
           aria-pressed={option.value === value}
           onClick={() => onChange(option.value)}
-          className={`h-7.5 min-w-0 flex-1 truncate px-1 text-sm focus-visible:-outline-offset-2 ${
+          // Four words only fit when the longer ones get more room.
+          className={`h-7.5 min-w-0 ${options.length > 3 ? "flex-auto" : "flex-1"} truncate px-1 text-sm focus-visible:-outline-offset-2 ${
             option.value === value ? "bg-action text-white" : "text-muted hover:bg-raised hover:text-ink"
           }`}
         >
