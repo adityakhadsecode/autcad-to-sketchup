@@ -247,7 +247,10 @@ def test_each_kind_has_a_material_in_every_format(tmp_path):
         for bound in document.scene.objects("geometry")
         for part in bound.primitives()
     }
-    assert used == {name: name.rsplit("_", 1)[0] for name in NAMES}
+    # The flights and landings of a stair share one material.
+    assert used == {
+        name: "Stair" if name.startswith("Stair") else name.rsplit("_", 1)[0] for name in NAMES
+    }
 
     write_obj(building, tmp_path / "building.zip")
     with zipfile.ZipFile(tmp_path / "building.zip") as archive:
