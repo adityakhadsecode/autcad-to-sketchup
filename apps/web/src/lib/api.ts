@@ -146,6 +146,10 @@ export const api = {
   buildSolid: (id: string): Promise<Project> =>
     requestJson(`/projects/${id}/solid`, projectSchema, { method: "POST" }),
 
+  /** The GLB file of the last 3D model. */
+  getSolid: async (id: string, signal?: AbortSignal): Promise<ArrayBuffer> =>
+    (await send(`/projects/${id}/solid`, { signal })).arrayBuffer(),
+
   getDrawing: (id: string, signal?: AbortSignal): Promise<DrawingIR> =>
     requestJson(`/projects/${id}/drawing/ir`, drawingIrSchema, { signal }),
 };

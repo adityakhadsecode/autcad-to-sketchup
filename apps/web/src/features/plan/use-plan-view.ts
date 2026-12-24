@@ -67,7 +67,7 @@ export function usePlanOverlay(
   return overlay;
 }
 
-/** Handles a key for the plan. Returns whether it did something. */
+/** Handles a key for the plan. Without an overlay, there are no tools. Returns whether it did something. */
 export function handlePlanKey(event: KeyboardEvent, editor: PlanEditor, overlay: PlanOverlay | null): boolean {
   const state = editor.getState();
   if (event.ctrlKey || event.metaKey) {
@@ -89,7 +89,7 @@ export function handlePlanKey(event: KeyboardEvent, editor: PlanEditor, overlay:
     editor.apply((model) => remove(model, state.selection));
     return true;
   }
-  const tool = TOOLS.find((name) => TOOL_INFO[name].key === event.key.toUpperCase());
+  const tool = overlay && TOOLS.find((name) => TOOL_INFO[name].key === event.key.toUpperCase());
   if (!tool) return false;
   editor.setTool(tool);
   return true;

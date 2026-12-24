@@ -1,58 +1,44 @@
 "use client";
 
-import type { Project, SolidInfo, SolidKind } from "@planform/shared";
+import type { Project, SolidInfo } from "@planform/shared";
 import { Button, DownloadLink } from "@/components/button";
 import { Icon, Spinner } from "@/components/icons";
 import { Properties, Section } from "@/features/drawing/section";
 import { solidDownloadUrl } from "@/lib/api";
 import { formatBytes, formatDate, formatNumber } from "@/lib/format";
-import { isActive, useBuildSolid } from "@/lib/queries";
-import type { EditorState } from "./editor";
+import type { SolidBuild } from "./build";
+import { KIND_NAMES } from "./names";
 
-const KIND_NAMES: Record<SolidKind, string> = {
-  external_wall: "External walls",
-  internal_wall: "Internal walls",
-  wall: "Other walls",
-  column: "Columns",
-  slab: "Floors",
-};
-
-/** Why the 3D model cannot be made yet, or null. */
-export function obstacle({ model, resolution, save }: Pick<EditorState, "model" | "resolution" | "save">): string | null {
-  if (model.walls.length + model.columns.length === 0) return "There are no walls or columns to build.";
-  if (save.state === "failed" || save.state === "conflict") return "The last change has to be saved first.";
-  const errors = resolution.issues.filter(({ severity }) => severity === "error").length;
-  const heights = resolution.missing.length > 0;
-  if (errors && heights) return "Enter the missing heights and solve the problems in red under “To check”.";
-  if (errors) return "Solve the problems in red under “To check” first.";
-  if (heights) return "Enter the missing heights first.";
-  return null;
+interface Props {
+  project: Project;
+  build: SolidBuild;
+  /** Opens the 3D view. Null when it is open: there, the model follows the plan by itself. */
+  onOpen: (() => void) | null;
 }
 
 /** Makes the 3D model from the saved plan, and shows what the last one contains. */
-export function SolidPanel({ project, state }: { project: Project; state: EditorState }) {
-  const build = useBuildSolid(project.id);
-  const { build: job, solid } = project;
-  const working = isActive(job) || build.isPending;
-  const reason = obstacle(state);
-  const unsaved = state.save.state === "pending" || state.save.state === "saving";
-  const outdated = solid !== null && (unsaved || solid.revision !== state.revision);
-  const failure = build.error?.message ?? (job?.status === "failed" ? job.error?.message : undefined);
-
+export function SolidPanel({ project: { id, solid }, build, onOpen }: Props) {
+  const { reason, saving, working, outdated, failure } = build;
+  const follows = !onOpen && solid && !failure && !reason;
   return (
     <Section title="3D model">
       {solid ? (
-        <Result projectId={project.id} solid={solid} outdated={outdated} />
+        <Result projectId={id} solid={solid} outdated={outdated && !follows} />
       ) : (
         <p className="text-sm text-muted">
           Walls get their thickness and height, with gaps for doors, windows and passages. Every element stays
           separate.
         </p>
       )}
-      {working ? (
+      {solid && !outdated && onOpen && (
+        <Button variant="primary" className="mt-2.5 w-full" onClick={onOpen}>
+          Open in 3D
+        </Button>
+      )}
+      {follows ? null : working ? (
         <p role="status" className="mt-2.5 flex min-h-9 items-center gap-2 text-sm">
           <Spinner className="size-3.5" />
-          {job?.status === "queued" ? "Waiting for a free processor…" : "Building the 3D model…"}
+          {working === "waiting" ? "Waiting for a free processor…" : "Building the 3D model…"}
         </p>
       ) : (
         <>
@@ -65,9 +51,9 @@ export function SolidPanel({ project, state }: { project: Project; state: Editor
           <Button
             variant={solid && !outdated ? "secondary" : "primary"}
             className="mt-2.5 w-full"
-            disabled={reason !== null || unsaved}
+            disabled={reason !== null || saving}
             aria-describedby={reason ? "solid-obstacle" : undefined}
-            onClick={() => build.mutate()}
+            onClick={build.start}
           >
             {solid ? "Create again" : "Create 3D model"}
           </Button>

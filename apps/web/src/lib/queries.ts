@@ -11,6 +11,8 @@ export const queryKeys = {
 };
 
 const POLL_MS = 1000;
+/** Building takes less than a second for most plans, and a person waits for it. */
+const BUILD_POLL_MS = 400;
 
 export const isActive = (job: Pick<Job, "status"> | null) =>
   job?.status === "queued" || job?.status === "processing";
@@ -34,7 +36,7 @@ export const useProject = (id: string) =>
     queryKey: queryKeys.project(id),
     queryFn: () => api.getProject(id),
     refetchInterval: ({ state: { data } }) =>
-      data && (isActive(data.job) || isActive(data.build)) ? POLL_MS : false,
+      !data ? false : isActive(data.build) ? BUILD_POLL_MS : isActive(data.job) ? POLL_MS : false,
   });
 
 /** The parsed drawing. A file always gives the same document, so it is loaded once. */

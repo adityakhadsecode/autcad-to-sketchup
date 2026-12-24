@@ -2,12 +2,11 @@
 
 import type { Unit } from "@planform/shared";
 import { useCallback, useSyncExternalStore } from "react";
-import { Button } from "@/components/button";
-import { Icon } from "@/components/icons";
 import { formatNumber } from "@/lib/format";
 import { DrawingRenderer } from "./renderer";
 import type { Scene } from "./scene";
 import { scaleBar } from "./viewport";
+import { ZoomButtons } from "./zoom-buttons";
 
 interface Props {
   scene: Scene;
@@ -55,35 +54,11 @@ export function CanvasView({ scene, unit, label, renderer, onRenderer, onSelect 
       />
       {renderer && (
         <>
-          <div className="absolute top-3 left-3 flex overflow-hidden rounded-sm border border-line bg-panel">
-            <Tool icon="plus" label="Zoom in" hint="+" onClick={() => renderer.zoom(1.25)} />
-            <Tool icon="minus" label="Zoom out" hint="−" onClick={() => renderer.zoom(0.8)} />
-            <Tool icon="fit" label="Show everything" hint="F" onClick={() => renderer.fit()} />
-          </div>
+          <ZoomButtons view={renderer} />
           <ScaleBar renderer={renderer} unit={unit} />
         </>
       )}
     </div>
-  );
-}
-
-function Tool({ icon, label, hint, onClick }: {
-  icon: "plus" | "minus" | "fit";
-  label: string;
-  hint: string;
-  onClick: () => void;
-}) {
-  return (
-    <Button
-      variant="ghost"
-      size="icon"
-      className="rounded-none focus-visible:-outline-offset-2"
-      aria-label={label}
-      title={`${label} (${hint})`}
-      onClick={onClick}
-    >
-      <Icon name={icon} />
-    </Button>
   );
 }
 

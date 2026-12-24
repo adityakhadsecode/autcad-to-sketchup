@@ -1,6 +1,7 @@
 "use client";
 
 import {
+  type BuildingModel,
   type Column,
   type Opening,
   type OpeningKind,
@@ -23,6 +24,8 @@ import {
   approve,
   elementsOf,
   findWall,
+  moveElement,
+  offsetWalls,
   remove,
   setWallLength,
   updateColumn,
@@ -237,11 +240,82 @@ function WallFields({ editor, state, unit, walls }: FieldProps & { walls: Wall[]
           />
         </>
       )}
+      {single && (
+        <MoveFields
+          editor={editor}
+          unit={unit}
+          hint="Left and right as seen from end A to end B. Walls that meet it follow."
+          moves={[
+            { label: "Left", move: (base, by) => offsetWalls(base, ids, by) },
+            { label: "Right", move: (base, by) => offsetWalls(base, ids, -by) },
+          ]}
+        />
+      )}
       {alike.length > walls.length && (
         <Button size="sm" className="mt-1.5" onClick={() => editor.selectAll(alike.map(({ id }) => id))}>
           Select all {alike.length} walls of this thickness
         </Button>
       )}
+    </>
+  );
+}
+
+interface Move {
+  label: string;
+  /** Gives back the same model when the element cannot go there. */
+  move: (model: BuildingModel, by: number) => BuildingModel;
+}
+
+/** Moves an element by an exact distance, in the plan as well as in 3D. */
+function MoveFields({ editor, unit, hint, moves }: {
+  editor: PlanEditor;
+  unit: Unit;
+  hint: string;
+  moves: readonly Move[];
+}) {
+  const [distance, setDistance] = useState<number | null>(null);
+  const [problem, setProblem] = useState<string | null>(null);
+  const label = useId();
+  return (
+    <>
+      <LengthField
+        label="Move by"
+        unit={unit}
+        value={distance}
+        empty="Distance"
+        hint={hint}
+        onChange={(value) => {
+          setDistance(value);
+          setProblem(null);
+        }}
+      />
+      <div className="grid grid-cols-[6.5rem_minmax(0,1fr)] items-center gap-x-3 py-1">
+        <span id={label} className="text-sm text-muted">
+          Direction
+        </span>
+        <span role="group" aria-labelledby={label} className="flex gap-1.5">
+          {moves.map(({ label: name, move }) => (
+            <Button
+              key={name}
+              size="sm"
+              className="min-w-0 flex-1"
+              onClick={() => {
+                if (!distance) {
+                  setProblem("Enter a distance first.");
+                  return;
+                }
+                const before = editor.getState().model;
+                editor.apply((base) => move(base, distance));
+                setProblem(editor.getState().model === before ? "It cannot go that far." : null);
+              }}
+            >
+              {name}
+            </Button>
+          ))}
+        </span>
+        {/* Below the buttons: a text above them would push them away from under the pointer. */}
+        {problem && <p role="alert" className="col-start-2 mt-1 text-xs text-danger">{problem}</p>}
+      </div>
     </>
   );
 }
@@ -390,6 +464,17 @@ function ColumnFields({ editor, state, unit, column }: FieldProps & { column: Co
         value={column.height}
         empty={state.model.heights.wall === null ? "Same as the storey" : `Storey (${formatNumber(state.model.heights.wall, 3)})`}
         onChange={(height) => editor.apply((base) => updateColumn(base, column.id, { height }))}
+      />
+      <MoveFields
+        editor={editor}
+        unit={unit}
+        hint="Along the axes of the drawing. Y goes up in the plan."
+        moves={[
+          { label: "−X", move: (base, by) => moveElement(base, column.id, [-by, 0]) },
+          { label: "+X", move: (base, by) => moveElement(base, column.id, [by, 0]) },
+          { label: "−Y", move: (base, by) => moveElement(base, column.id, [0, -by]) },
+          { label: "+Y", move: (base, by) => moveElement(base, column.id, [0, by]) },
+        ]}
       />
     </>
   );

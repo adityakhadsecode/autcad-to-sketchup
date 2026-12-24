@@ -40,28 +40,7 @@ export function PlanToolbar({ editor, state, underlay, onUnderlay }: {
           );
         })}
         <span aria-hidden="true" className="mx-1 h-5 w-px shrink-0 bg-line" />
-        <Button
-          variant="ghost"
-          size="icon"
-          className="shrink-0 focus-visible:-outline-offset-2"
-          aria-label="Undo"
-          title="Undo (Ctrl+Z)"
-          disabled={!state.canUndo}
-          onClick={() => editor.undo()}
-        >
-          <Icon name="undo" />
-        </Button>
-        <Button
-          variant="ghost"
-          size="icon"
-          className="shrink-0 focus-visible:-outline-offset-2"
-          aria-label="Redo"
-          title="Redo (Ctrl+Shift+Z)"
-          disabled={!state.canRedo}
-          onClick={() => editor.redo()}
-        >
-          <Icon name="redo" />
-        </Button>
+        <HistoryButtons editor={editor} state={state} />
         <Button
           variant="ghost"
           size="icon"
@@ -79,7 +58,36 @@ export function PlanToolbar({ editor, state, underlay, onUnderlay }: {
   );
 }
 
-function SaveState({ editor, state: { save } }: { editor: PlanEditor; state: EditorState }) {
+export function HistoryButtons({ editor, state }: { editor: PlanEditor; state: EditorState }) {
+  return (
+    <>
+      <Button
+        variant="ghost"
+        size="icon"
+        className="shrink-0 focus-visible:-outline-offset-2"
+        aria-label="Undo"
+        title="Undo (Ctrl+Z)"
+        disabled={!state.canUndo}
+        onClick={() => editor.undo()}
+      >
+        <Icon name="undo" />
+      </Button>
+      <Button
+        variant="ghost"
+        size="icon"
+        className="shrink-0 focus-visible:-outline-offset-2"
+        aria-label="Redo"
+        title="Redo (Ctrl+Shift+Z)"
+        disabled={!state.canRedo}
+        onClick={() => editor.redo()}
+      >
+        <Icon name="redo" />
+      </Button>
+    </>
+  );
+}
+
+export function SaveState({ editor, state: { save } }: { editor: PlanEditor; state: EditorState }) {
   const failed = save.state === "failed" || save.state === "conflict";
   return (
     <p

@@ -1,23 +1,22 @@
 "use client";
 
 import type { DrawingIR, Issue, Project } from "@planform/shared";
-import { useQueryClient } from "@tanstack/react-query";
-import { useEffect, useMemo, useState } from "react";
+import dynamic from "next/dynamic";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { Button } from "@/components/button";
-import { Icon, Spinner } from "@/components/icons";
-import { Notice } from "@/components/notice";
+import { Icon } from "@/components/icons";
 import { elementsOf } from "@/features/plan/edit";
-import type { PlanEditor } from "@/features/plan/editor";
+import type { EditorState, PlanEditor } from "@/features/plan/editor";
 import { ElementPanel } from "@/features/plan/element-panel";
 import { HeightsPanel } from "@/features/plan/heights-panel";
 import { TOOL_INFO } from "@/features/plan/names";
+import { PlanProblem, PlanProgress } from "@/features/plan/plan-messages";
 import { PlanSummary, countElements } from "@/features/plan/plan-summary";
 import { type ReviewItem, elementCenter, reviewItems } from "@/features/plan/review";
 import { ReviewPanel } from "@/features/plan/review-panel";
 import { RolesPanel } from "@/features/plan/roles-panel";
-import { SolidPanel } from "@/features/plan/solid-panel";
 import { ToolOptions } from "@/features/plan/tool-options";
-import { PlanToolbar } from "@/features/plan/toolbar";
+import { HistoryButtons, PlanToolbar, SaveState } from "@/features/plan/toolbar";
 import { usePlan } from "@/features/plan/use-plan";
 import {
   handlePlanKey,
@@ -25,8 +24,20 @@ import {
   usePlanOverlay,
   useSaveOnLeave,
 } from "@/features/plan/use-plan-view";
+import { useSolidBuild } from "@/features/solid/build";
+import type { Pose } from "@/features/solid/camera";
+import { FloorPanel } from "@/features/solid/floor-panel";
+import { endLabels } from "@/features/solid/labels";
+import { PartsPanel } from "@/features/solid/parts-panel";
+import type { Place } from "@/features/solid/place";
+import { SolidMessage } from "@/features/solid/solid-message";
+import { SolidPanel } from "@/features/solid/solid-panel";
+import { useSolid } from "@/features/solid/use-solid";
+import { ViewButtons } from "@/features/solid/view-buttons";
+import type { SolidViewer } from "@/features/solid/viewer";
+import { type View, ViewSwitch } from "@/features/workspace/view-switch";
 import { plural } from "@/lib/format";
-import { isActive, useDetectAgain } from "@/lib/queries";
+import { isActive } from "@/lib/queries";
 import { CanvasView } from "./canvas-view";
 import { DrawingInfo } from "./drawing-info";
 import { pointsExtents } from "./geometry";
@@ -37,8 +48,11 @@ import { Scene } from "./scene";
 import { SelectionPanel } from "./selection-panel";
 import { StatusBar } from "./status-bar";
 import { UnitPanel } from "./unit-panel";
+import { ZoomButtons } from "./zoom-buttons";
 
-type View = "drawing" | "plan";
+const SolidCanvas = dynamic(() => import("@/features/solid/solid-canvas"), { ssr: false });
+
+const SPACE = ["X", "Y", "Z"];
 const AREA_TEXT = /^\s*[\d.,]+\s*(m²|m2|sq\.?\s?m|sq\.?\s?ft|ft²)\.?\s*$/i;
 const NO_EDITOR: PlanEditor | null = null;
 
@@ -50,7 +64,7 @@ function isForControl({ target, key, ctrlKey, metaKey }: KeyboardEvent): boolean
   return target.closest("input:not([type=checkbox], [type=radio]), textarea, dialog") !== null;
 }
 
-/** The canvas with two views of the same place: the drawing as it is, and the plan read from it. */
+/** The canvas with three views: the drawing as it is, the plan read from it, and the 3D model built from that. */
 export function DrawingWorkspace({ project, ir }: { project: Project; ir: DrawingIR }) {
   const scene = useMemo(() => new Scene(ir), [ir]);
   const [renderer, setRenderer] = useState<DrawingRenderer | null>(null);
@@ -69,7 +83,7 @@ export function DrawingWorkspace({ project, ir }: { project: Project; ir: Drawin
   const plan = usePlan(project);
   const loaded = isActive(project.job) ? undefined : plan.data;
   const view: View = loaded ? (chosenView ?? "plan") : "drawing";
-  const editor = (view === "plan" && loaded?.editor) || NO_EDITOR;
+  const editor = (view !== "drawing" && loaded?.editor) || NO_EDITOR;
   const state = useEditorState(editor);
   useSaveOnLeave(loaded?.editor ?? null);
   const detected = loaded?.document;
@@ -79,7 +93,7 @@ export function DrawingWorkspace({ project, ir }: { project: Project; ir: Drawin
     const areas = ir.entities.filter((entity) => entity.type === "text" && AREA_TEXT.test(entity.text));
     return new Set([...names, ...areas.map(({ id }) => id)]);
   }, [detected, ir]);
-  const overlay = usePlanOverlay(renderer, editor, underlay ? 0.5 : 0, roomTexts, () => {
+  const overlay = usePlanOverlay(renderer, view === "plan" ? editor : null, underlay ? 0.5 : 0, roomTexts, () => {
     setSheet("right");
     // The field appears with the panel of the new room.
     requestAnimationFrame(() => document.querySelector<HTMLInputElement>("[data-room-name]")?.focus());
@@ -90,6 +104,48 @@ export function DrawingWorkspace({ project, ir }: { project: Project; ir: Drawin
     () => (state && report ? reviewItems(state.model, state.resolution, report) : []),
     [state, report],
   );
+
+  const [viewer, setViewer] = useState<SolidViewer | null>(null);
+  const pose = useRef<Pose | null>(null);
+  const [hiddenParts, setHiddenParts] = useState<ReadonlySet<string>>(new Set());
+  /** A floor is not an element of the plan, so the editor cannot select it. */
+  const [floor, setFloor] = useState<string | null>(null);
+  const build = useSolidBuild(project, state, view === "solid");
+  const solidFile = useSolid(project, view === "solid");
+  const solidModel = project.solid ? solidFile.data : undefined;
+  const solidParts = solidModel?.parts;
+  const offset = project.solid?.summary.offset;
+  const modelUnit = state?.model.unit;
+  const place = useMemo<Place | null>(
+    () => (modelUnit && offset ? { unit: modelUnit, offset: [offset[0], offset[1]] } : null),
+    // The numbers, because every answer of the server has a new array.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [modelUnit, offset?.[0], offset?.[1]],
+  );
+  const planModel = state?.model;
+  const planSelection = state?.selection;
+  const labels = useMemo(
+    () => (planModel && planSelection && solidParts && place ? endLabels(planModel, planSelection, solidParts, place) : []),
+    [planModel, planSelection, solidParts, place],
+  );
+  const selectedParts = useMemo(
+    () => new Set([...(planSelection ?? []), ...(floor ? [floor] : [])]),
+    [planSelection, floor],
+  );
+  const selectPart = (key: string | null, extend: boolean) => {
+    const isFloor = solidParts?.some((part) => part.key === key && part.kind === "slab") ?? false;
+    setFloor(isFloor ? key : null);
+    // The plan may already be without an element that is still in the 3D model.
+    const known = key !== null && state !== null && elementsOf(state.model).has(key);
+    if (known || !extend) editor?.select(known ? key : null, extend);
+  };
+  const changeView = (next: View) => {
+    if (next !== "plan") editor?.setTool("select");
+    setFloor(null);
+    setSheet(null);
+    setChosenView(next);
+  };
+
   const reviewed = activeReview && review.find(({ key }) => key === activeReview.key);
 
   useEffect(() => renderer?.setHiddenLayers(hidden), [renderer, hidden]);
@@ -118,21 +174,22 @@ export function DrawingWorkspace({ project, ir }: { project: Project; ir: Drawin
   };
 
   useEffect(() => {
-    if (!renderer) return;
+    const camera = view === "solid" ? viewer : renderer;
     const onKey = (event: KeyboardEvent) => {
       if (isForControl(event)) return;
       if (editor && handlePlanKey(event, editor, overlay.current)) {
         if (event.key === "Escape") {
           setActiveReview(null);
+          setFloor(null);
           setSheet(null);
         }
         event.preventDefault();
         return;
       }
       if (event.ctrlKey || event.metaKey || event.altKey) return;
-      if (event.key === "f" || event.key === "F") renderer.fit();
-      else if (event.key === "+" || event.key === "=") renderer.zoom(1.25);
-      else if (event.key === "-") renderer.zoom(0.8);
+      if (event.key === "f" || event.key === "F") camera?.fit();
+      else if (event.key === "+" || event.key === "=") camera?.zoom(1.25);
+      else if (event.key === "-") camera?.zoom(0.8);
       else if (event.key === "Escape") {
         setSelectedId(null);
         setActiveIssue(null);
@@ -142,20 +199,33 @@ export function DrawingWorkspace({ project, ir }: { project: Project; ir: Drawin
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [renderer, editor, overlay]);
+  }, [renderer, viewer, view, editor, overlay]);
 
   const selected = selectedId ? scene.get(selectedId) : undefined;
   const panel = (name: "left" | "right") =>
     `min-h-0 flex-col overflow-y-auto bg-panel max-lg:absolute max-lg:inset-y-0 max-lg:z-20 max-lg:w-[min(20rem,88vw)] max-lg:shadow-2xl lg:flex ${
       sheet === name ? "flex" : "hidden"
     }`;
-  const names = editor ? { left: "Check", right: "Properties" } : { left: "Layers", right: "Details" };
+  const names = {
+    drawing: { left: "Layers", right: "Details" },
+    plan: { left: "Check", right: "Properties" },
+    solid: { left: "Elements", right: "Properties" },
+  }[view];
 
   return (
     <>
       <div className="flex min-h-11 shrink-0 items-center gap-3 border-b border-line bg-panel px-3 max-md:flex-wrap max-md:py-1.5">
-        <ViewSwitch view={view} ready={Boolean(loaded)} onChange={setChosenView} />
-        {editor && state ? (
+        <ViewSwitch view={view} ready={Boolean(loaded)} onChange={changeView} />
+        {editor && state && view === "solid" ? (
+          <div className="flex min-w-0 flex-1 items-center gap-2 max-md:contents">
+            <div className="flex min-w-0 items-center gap-0.5 overflow-x-auto max-md:order-last max-md:w-full">
+              <ViewButtons onLook={viewer && ((name) => viewer.look(name))} />
+              <span aria-hidden="true" className="mx-1 h-5 w-px shrink-0 bg-line" />
+              <HistoryButtons editor={editor} state={state} />
+            </div>
+            <SaveState editor={editor} state={state} />
+          </div>
+        ) : editor && state ? (
           <PlanToolbar editor={editor} state={state} underlay={underlay} onUnderlay={setUnderlay} />
         ) : (
           <PlanProgress project={project} loading={plan.isFetching} hasUnit={unit !== null} ready={Boolean(loaded)} />
@@ -165,10 +235,24 @@ export function DrawingWorkspace({ project, ir }: { project: Project; ir: Drawin
         <aside id="left" aria-label={names.left} className={`${panel("left")} border-r border-line max-lg:left-0`}>
           {editor && state && loaded ? (
             <>
+              {view === "solid" && solidParts && (
+                <PartsPanel
+                  parts={solidParts}
+                  model={state.model}
+                  hidden={hiddenParts}
+                  onHidden={setHiddenParts}
+                  selection={selectedParts}
+                  onSelect={selectPart}
+                />
+              )}
               <ReviewPanel
                 items={review}
                 active={activeReview}
-                onShow={showReview}
+                onShow={(item, index) => {
+                  // Some problems, such as loose lines, are only visible in the plan.
+                  changeView("plan");
+                  showReview(item, index);
+                }}
                 onSelectAll={(item) => {
                   editor.selectAll(item.places.flatMap(({ elementIds }) => elementIds));
                   renderer?.fit();
@@ -176,13 +260,15 @@ export function DrawingWorkspace({ project, ir }: { project: Project; ir: Drawin
                 }}
                 onClear={() => setActiveReview(null)}
               />
-              <RolesPanel
-                project={project}
-                report={loaded.document.report}
-                questions={loaded.document.questions}
-                ai={loaded.document.ai}
-                edited={state.edited}
-              />
+              {view === "plan" && (
+                <RolesPanel
+                  project={project}
+                  report={loaded.document.report}
+                  questions={loaded.document.questions}
+                  ai={loaded.document.ai}
+                  edited={state.edited}
+                />
+              )}
             </>
           ) : (
             <LayerPanel layers={ir.layers} hidden={hidden} onChange={setHidden} />
@@ -190,15 +276,47 @@ export function DrawingWorkspace({ project, ir }: { project: Project; ir: Drawin
         </aside>
 
         <div className="relative min-h-0 min-w-0">
-          <CanvasView
-            scene={scene}
-            unit={unit}
-            label={`${editor ? "Plan" : "Drawing"} ${project.drawing?.filename ?? ""}`}
-            renderer={renderer}
-            onRenderer={setRenderer}
-            onSelect={setSelectedId}
-          />
-          {editor && state && <ToolOptions editor={editor} state={state} unit={state.model.unit} />}
+          {/* Stays below the 3D view, so that the plan is still in the same place afterwards. */}
+          <div className={view === "solid" ? "invisible" : undefined}>
+            <CanvasView
+              scene={scene}
+              unit={unit}
+              label={`${editor ? "Plan" : "Drawing"} ${project.drawing?.filename ?? ""}`}
+              renderer={renderer}
+              onRenderer={setRenderer}
+              onSelect={setSelectedId}
+            />
+          </div>
+          {view === "solid" && build && (
+            <>
+              {solidModel && place && (
+                <SolidCanvas
+                  model={solidModel}
+                  place={place}
+                  selection={selectedParts}
+                  hidden={hiddenParts}
+                  labels={labels}
+                  label={`3D model of ${project.drawing?.filename ?? ""}`}
+                  pose={pose}
+                  viewer={viewer}
+                  onViewer={setViewer}
+                  onSelect={selectPart}
+                />
+              )}
+              {viewer && <ZoomButtons view={viewer} />}
+              <SolidMessage
+                build={build}
+                exists={project.solid !== null}
+                shown={viewer !== null}
+                loading={solidFile.isPlaceholderData}
+                loadError={solidFile.error}
+                onReload={() => void solidFile.refetch()}
+              />
+            </>
+          )}
+          {view === "plan" && editor && state && (
+            <ToolOptions editor={editor} state={state} unit={state.model.unit} />
+          )}
           <PlanProblem project={project} failure={plan.error} state={state?.save ?? null} hasUnit={unit !== null} />
           <div className="absolute top-3 right-3 flex gap-1.5 lg:hidden">
             {(["left", "right"] as const).map((name) => (
@@ -210,7 +328,7 @@ export function DrawingWorkspace({ project, ir }: { project: Project; ir: Drawin
                 aria-controls={name}
                 onClick={() => setSheet(sheet === name ? null : name)}
               >
-                <Icon name={name === "right" ? "info" : editor ? "check" : "layers"} />
+                <Icon name={name === "right" ? "info" : view === "plan" ? "check" : view === "solid" ? "cube" : "layers"} />
                 {names[name]}
               </Button>
             ))}
@@ -235,6 +353,11 @@ export function DrawingWorkspace({ project, ir }: { project: Project; ir: Drawin
                 state={state}
                 unit={state.model.unit}
                 onShow={() => {
+                  setSheet(null);
+                  if (view === "solid") {
+                    viewer?.fit(state.selection);
+                    return;
+                  }
                   const elements = elementsOf(state.model);
                   const points = [...state.selection].flatMap((id) => {
                     const found = elements.get(id);
@@ -244,13 +367,32 @@ export function DrawingWorkspace({ project, ir }: { project: Project; ir: Drawin
                   });
                   const extents = pointsExtents(points);
                   if (extents) renderer?.show(extents, diagonal * 0.15);
-                  setSheet(null);
                 }}
               />
-              {state.selection.size === 0 && <PlanSummary model={state.model} resolution={state.resolution} />}
+              {view === "solid" && floor && (
+                <FloorPanel
+                  editor={editor}
+                  state={state}
+                  unit={state.model.unit}
+                  onShow={() => {
+                    viewer?.fit(new Set([floor]));
+                    setSheet(null);
+                  }}
+                  onClear={() => setFloor(null)}
+                />
+              )}
+              {view === "plan" && state.selection.size === 0 && (
+                <PlanSummary model={state.model} resolution={state.resolution} />
+              )}
               <HeightsPanel editor={editor} state={state} unit={state.model.unit} />
-              <SolidPanel project={project} state={state} />
-              <UnitPanel project={project} units={ir.units} edited={state.edited} />
+              {build && (view === "plan" || project.solid) && (
+                <SolidPanel
+                  project={project}
+                  build={build}
+                  onOpen={view === "solid" ? null : () => changeView("solid")}
+                />
+              )}
+              {view === "plan" && <UnitPanel project={project} units={ir.units} edited={state.edited} />}
             </>
           ) : (
             <>
@@ -285,128 +427,27 @@ export function DrawingWorkspace({ project, ir }: { project: Project; ir: Drawin
         </aside>
       </main>
       <StatusBar
-        renderer={renderer}
+        view={view === "solid" ? viewer : renderer}
+        axes={view === "solid" ? SPACE : undefined}
         unit={unit}
         summary={state ? planSummary(state) : plural(scene.drawn.length, "drawn object")}
-        hint={
-          state
-            ? state.tool === "select"
-              ? TOOL_INFO.select.hint
-              : "Scroll to zoom · Esc to go back to Select"
-            : "Drag to move · Scroll to zoom · Click to select · Esc to clear"
-        }
+        hint={hintFor(view, state)}
       />
     </>
   );
 }
 
-function planSummary({ model, resolution }: NonNullable<ReturnType<typeof useEditorState>>): string {
+function hintFor(view: View, state: EditorState | null): string {
+  if (view === "solid") return "Drag to turn · Right-drag to move · Scroll to zoom · Click to select, Shift+click for more";
+  if (!state) return "Drag to move · Scroll to zoom · Click to select · Esc to clear";
+  return state.tool === "select" ? TOOL_INFO.select.hint : "Scroll to zoom · Esc to go back to Select";
+}
+
+function planSummary({ model, resolution }: EditorState): string {
   const { external, internal, door, window } = countElements(model, resolution);
   return [
     plural(external + internal, "wall"),
     plural(door, "door"),
     plural(window, "window"),
   ].join(" · ");
-}
-
-function ViewSwitch({ view, ready, onChange }: { view: View; ready: boolean; onChange: (view: View) => void }) {
-  return (
-    <div role="group" aria-label="View" className="flex shrink-0 self-stretch">
-      {(["drawing", "plan"] as const).map((name) => (
-        <button
-          key={name}
-          type="button"
-          aria-pressed={view === name}
-          disabled={name === "plan" && !ready}
-          onClick={() => onChange(name)}
-          className={`-mb-px min-h-8 border-b-2 px-3 font-medium focus-visible:-outline-offset-2 disabled:cursor-not-allowed disabled:text-faint ${
-            view === name ? "border-accent text-ink" : "border-transparent text-muted enabled:hover:text-ink"
-          }`}
-        >
-          {name === "drawing" ? "Drawing" : "Plan"}
-        </button>
-      ))}
-    </div>
-  );
-}
-
-/** What has to happen before there is a plan. */
-function PlanProgress({ project, loading, hasUnit, ready }: {
-  project: Project;
-  loading: boolean;
-  hasUnit: boolean;
-  ready: boolean;
-}) {
-  const active = isActive(project.job);
-  if (ready) return null;
-  return (
-    <p role="status" className="flex items-center gap-2 text-sm text-muted">
-      {active || loading ? (
-        <>
-          <Spinner className="size-3.5" /> Looking for walls, doors, windows and rooms…
-        </>
-      ) : hasUnit ? null : (
-        <>
-          <Icon name="warning" className="size-4 text-warn" /> Confirm the unit, then the walls are searched for.
-        </>
-      )}
-    </p>
-  );
-}
-
-/** Problems that need a decision, shown over the canvas. */
-function PlanProblem({ project, failure, state, hasUnit }: {
-  project: Project;
-  failure: Error | null;
-  state: { state: string } | null;
-  hasUnit: boolean;
-}) {
-  const client = useQueryClient();
-  const detect = useDetectAgain(project.id);
-  const { job, model, drawing } = project;
-  if (isActive(job)) return null;
-
-  const reload = () => void client.resetQueries({ queryKey: ["plan", project.id] });
-  const search = (label: string) => (
-    <Button
-      variant="primary"
-      disabled={detect.isPending}
-      onClick={() => detect.mutate(drawing?.user_roles ?? { layers: {}, blocks: {} })}
-    >
-      {label}
-    </Button>
-  );
-  let content: React.ReactNode = null;
-  if (state?.state === "conflict") {
-    content = (
-      <Notice tone="error" title="This plan was changed somewhere else" actions={<Button variant="primary" onClick={reload}>Load the current plan</Button>}>
-        Your last change here could not be saved. Load the current plan to go on.
-      </Notice>
-    );
-  } else if (failure) {
-    content = (
-      <Notice tone="error" title="The plan could not be loaded" actions={<Button onClick={reload}>Try again</Button>}>
-        {failure.message}
-      </Notice>
-    );
-  } else if (job?.type === "detect" && job.status === "failed") {
-    content = (
-      <Notice tone="error" title="The walls could not be searched for" actions={search("Try again")}>
-        <p>{job.error?.message}</p>
-        {detect.error && <p className="mt-1 text-danger">{detect.error.message}</p>}
-      </Notice>
-    );
-  } else if (!model && hasUnit) {
-    content = (
-      <Notice tone="warning" title="There is no plan yet" actions={search("Find walls")}>
-        <p>The drawing was read, but the walls were not searched for.</p>
-        {detect.error && <p className="mt-1 text-danger">{detect.error.message}</p>}
-      </Notice>
-    );
-  }
-  return (
-    content && (
-      <div className="absolute inset-x-3 top-14 z-10 mx-auto max-w-md shadow-2xl lg:top-3">{content}</div>
-    )
-  );
 }

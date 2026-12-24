@@ -24,7 +24,8 @@ const decimalsFor = (unit: Unit | null) => (unit ? DECIMALS[unit] : 4);
 
 /** A coordinate in drawing units with a fixed number of decimals, so the readout does not jump. */
 export const formatCoordinate = (value: number, unit: Unit | null) =>
-  value.toLocaleString("en-US", {
+  // Adding zero turns -0 into 0.
+  (Number(value.toFixed(decimalsFor(unit))) + 0).toLocaleString("en-US", {
     minimumFractionDigits: decimalsFor(unit),
     maximumFractionDigits: decimalsFor(unit),
   });
