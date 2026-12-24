@@ -72,13 +72,41 @@
                   "type": "null"
                 }
               ]
+            },
+            "opening": {
+              "default": null,
+              "anyOf": [
+                {
+                  "type": "number",
+                  "exclusiveMinimum": 0,
+                  "maximum": 1000000000000
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "slab": {
+              "default": null,
+              "anyOf": [
+                {
+                  "type": "number",
+                  "exclusiveMinimum": 0,
+                  "maximum": 1000000000000
+                },
+                {
+                  "type": "null"
+                }
+              ]
             }
           },
           "required": [
             "wall",
             "door",
             "window_sill",
-            "window_head"
+            "window_head",
+            "opening",
+            "slab"
           ],
           "additionalProperties": false
         },
@@ -848,6 +876,8 @@
                   "walls_overlap",
                   "opening_outside_wall",
                   "openings_overlap",
+                  "opening_height",
+                  "opening_at_joint",
                   "room_not_enclosed",
                   "door_without_wall",
                   "curved_wall"
@@ -901,12 +931,44 @@
             ],
             "additionalProperties": false
           }
+        },
+        "missing": {
+          "default": [],
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "height": {
+                "type": "string",
+                "enum": [
+                  "wall",
+                  "door",
+                  "window_sill",
+                  "window_head",
+                  "opening"
+                ]
+              },
+              "element_ids": {
+                "minItems": 1,
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              }
+            },
+            "required": [
+              "height",
+              "element_ids"
+            ],
+            "additionalProperties": false
+          }
         }
       },
       "required": [
         "walls",
         "rooms",
-        "issues"
+        "issues",
+        "missing"
       ],
       "additionalProperties": false
     },
@@ -1006,6 +1068,8 @@
                   "walls_overlap",
                   "opening_outside_wall",
                   "openings_overlap",
+                  "opening_height",
+                  "opening_at_joint",
                   "room_not_enclosed",
                   "door_without_wall",
                   "curved_wall"

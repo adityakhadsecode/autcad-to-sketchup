@@ -114,6 +114,10 @@ export const heightsSchema = z.object({
   window_sill: z.number().min(0).max(1e12).nullable(),
   /** Upper edge of windows above the floor. */
   window_head: lengthSchema.nullable(),
+  /** Upper edge of open passages. */
+  opening: lengthSchema.nullable().default(null),
+  /** Thickness of the floor below the walls. Null: the 3D model gets no floor. */
+  slab: lengthSchema.nullable().default(null),
 });
 export type Heights = z.infer<typeof heightsSchema>;
 
@@ -162,6 +166,8 @@ export const modelIssueCodeSchema = z.enum([
   "walls_overlap",
   "opening_outside_wall",
   "openings_overlap",
+  "opening_height",
+  "opening_at_joint",
   "room_not_enclosed",
   "door_without_wall",
   "curved_wall",
@@ -177,6 +183,14 @@ export const modelIssueSchema = z.object({
   location: pointSchema.nullable(),
 });
 export type ModelIssue = z.infer<typeof modelIssueSchema>;
+
+/** A height that the 3D model needs and nobody has given yet. */
+export const missingHeightSchema = z.object({
+  /** Where to set it for all of these elements at once: the key in `heights`. */
+  height: z.enum(["wall", "door", "window_sill", "window_head", "opening"]),
+  element_ids: z.array(z.string()).min(1),
+});
+export type MissingHeight = z.infer<typeof missingHeightSchema>;
 
 /** Geometry that follows from the model. Computed by the processor, never edited or stored on its own. */
 export const resolutionSchema = z.object({
@@ -201,6 +215,7 @@ export const resolutionSchema = z.object({
     }),
   ),
   issues: z.array(modelIssueSchema),
+  missing: z.array(missingHeightSchema).default([]),
 });
 export type Resolution = z.infer<typeof resolutionSchema>;
 

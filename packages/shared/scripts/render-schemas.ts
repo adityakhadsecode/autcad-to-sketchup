@@ -5,6 +5,7 @@ import {
   detectionResultSchema,
   drawingIrSchema,
   drawingSummarySchema,
+  solidSummarySchema,
 } from "../src/index";
 
 export function renderSchemas(): Record<string, string> {
@@ -15,5 +16,6 @@ export function renderSchemas(): Record<string, string> {
     "building-model.schema.json": render(buildingModelSchema),
     "detection-options.schema.json": render(detectionOptionsSchema),
     "detection-result.schema.json": render(detectionResultSchema),
+    "solid-summary.schema.json": render(solidSummarySchema),
   };
 }

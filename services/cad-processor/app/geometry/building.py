@@ -1,0 +1,340 @@
+"""The 3D model: one closed solid for each wall, column and floor of a building model.
+
+Heights and thicknesses come from the model. Whatever is missing there is asked for, not assumed.
+"""
+
+import itertools
+import logging
+from collections import defaultdict
+from collections.abc import Sequence
+from dataclasses import dataclass
+
+import shapely
+from shapely import MultiPolygon, Polygon
+
+from app.errors import ProcessingError
+from app.geometry.diagnostics import plural
+from app.geometry.overlay import GRID_MM, difference, union
+from app.geometry.plan import (
+    CRACK_MM,
+    JOIN_MM,
+    Axis,
+    PlanGeometry,
+    Vec,
+    build_plan,
+    cluster,
+    column_polygon,
+    cross,
+    opening_span,
+    polygon_parts,
+    resolve,
+    wall_footprints,
+    wall_height,
+)
+from app.geometry.solid import Layer, Solid, stack
+from app.schemas import model as m
+from app.schemas.ir import MM_PER_UNIT
+from app.schemas.solid import SolidGroup, SolidKind
+
+logger = logging.getLogger("cad_processor")
+
+#: Every height at which walls or columns end needs its own floor plan.
+MAX_HEIGHTS = 100
+
+KIND_NAMES: dict[SolidKind, tuple[str, str]] = {
+    "external_wall": ("External wall", "External walls"),
+    "internal_wall": ("Internal wall", "Internal walls"),
+    "wall": ("Wall", "Walls"),
+    "column": ("Column", "Columns"),
+    "slab": ("Floor", "Floors"),
+}
+HEIGHT_NAMES = {
+    "wall": "the storey",
+    "door": "doors",
+    "window_sill": "window sills",
+    "window_head": "window tops",
+    "opening": "passages",
+}
+
+
+@dataclass(frozen=True)
+class Element:
+    #: The element of the model. Floors are not in the model, so they have none.
+    id: str | None
+    kind: SolidKind
+    name: str
+    solid: Solid
+
+
+@dataclass(frozen=True)
+class Building:
+    """Solids in drawing units, relative to `origin` in the drawing, with the floor at height 0."""
+
+    unit: str
+    origin: Vec
+    elements: list[Element]
+    openings: int
+    notes: list[str]
+
+    @property
+    def metres(self) -> float:
+        return MM_PER_UNIT[self.unit] / 1000.0
+
+    def groups(self) -> list[SolidGroup]:
+        volumes: dict[SolidKind, list[float]] = defaultdict(list)
+        for element in self.elements:
+            volumes[element.kind].append(element.solid.volume * self.metres**3)
+        return [
+            SolidGroup(kind=kind, count=len(volumes[kind]), volume=sum(volumes[kind]))
+            for kind in KIND_NAMES
+            if volumes[kind]
+        ]
+
+    def size(self) -> tuple[float, float, float]:
+        boxes = [
+            (element.solid.vertices.min(axis=0), element.solid.vertices.max(axis=0))
+            for element in self.elements
+        ]
+        width, depth, height = (
+            (max(high[axis] for _, high in boxes) - min(low[axis] for low, _ in boxes))
+            * self.metres
+            for axis in range(3)
+        )
+        return width, depth, height
+
+
+def build(model: m.BuildingModel) -> Building:
+    plan = build_plan(model)
+    resolution = resolve(model, plan)
+    _require_complete(model, resolution)
+    mm = 1.0 / MM_PER_UNIT[model.unit]
+    walls, columns = _storey(model, plan, mm)
+    slabs, notes = _slabs(model, plan)
+    exposure = {item.wall_id: item.exposure for item in resolution.walls}
+
+    planned: list[tuple[str | None, SolidKind, list[Layer]]] = []
+    for wall, layers in zip(model.walls, walls, strict=True):
+        side = wall.classification or exposure[wall.id]
+        planned.append((wall.id, f"{side}_wall" if side else "wall", layers))
+    for column, layers in zip(model.columns, columns, strict=True):
+        planned.append((column.id, "column", layers))
+    planned += [(None, "slab", [layer]) for layer in slabs]
+
+    elements: list[Element] = []
+    counters: dict[SolidKind, itertools.count] = defaultdict(lambda: itertools.count(1))
+    hidden = 0
+    for element_id, kind, layers in planned:
+        try:
+            solid = stack(layers, GRID_MM * mm)
+            problems = solid.problems(GRID_MM * mm) if solid else []
+        except shapely.errors.GEOSException as error:
+            solid, problems = None, [str(error)]
+        if problems:
+            name = f"{KIND_NAMES[kind][0]} {next(counters[kind])}"
+            logger.error("invalid solid for %s: %s", element_id, "; ".join(problems))
+            raise ProcessingError(
+                "geometry_failed",
+                f"“{name}” could not be built as a closed solid{_place(model, element_id)}. "
+                "Move it a little or draw it again.",
+            )
+        if solid is None:
+            hidden += 1
+            continue
+        name = f"{KIND_NAMES[kind][0]} {next(counters[kind])}"
+        elements.append(Element(element_id, kind, name, solid))
+    if not elements:
+        raise ProcessingError("model_incomplete", "There are no walls or columns to build.")
+
+    if hidden:
+        notes.append(f"{plural(hidden, 'element')} left out, because others cover the same place.")
+    if model.openings:
+        notes.append("Doors and windows are openings, without leaves, frames or glass.")
+    if model.stairs:
+        notes.append(f"{plural(len(model.stairs), 'stair')} left out. Stairs are not built yet.")
+    return Building(model.unit, plan.origin, elements, len(model.openings), notes)
+
+
+def _require_complete(model: m.BuildingModel, resolution: m.Resolution) -> None:
+    """Refuses a model that would only be complete with invented dimensions, or that is wrong."""
+    if not model.walls and not model.columns:
+        raise ProcessingError("model_incomplete", "There are no walls or columns to build.")
+    if resolution.missing:
+        names = ", ".join(HEIGHT_NAMES[item.height] for item in resolution.missing)
+        raise ProcessingError("model_incomplete", f"Heights are missing for: {names}.")
+    errors = [issue for issue in resolution.issues if issue.severity == "error"]
+    if errors:
+        more = f" There are {len(errors) - 1} more problems." if len(errors) > 1 else ""
+        raise ProcessingError("model_incomplete", f"{errors[0].message}{more}")
+
+
+def _place(model: m.BuildingModel, element_id: str | None) -> str:
+    wall = next((wall for wall in model.walls if wall.id == element_id), None)
+    if wall is None:
+        return ""
+    (x0, y0), (x1, y1) = wall.start, wall.end
+    return f", at {(x0 + x1) / 2:.6g}, {(y0 + y1) / 2:.6g} in the drawing"
+
+
+# --- Walls and columns ---
+
+
+def _storey(
+    model: m.BuildingModel, plan: PlanGeometry, mm: float
+) -> tuple[list[list[Layer]], list[list[Layer]]]:
+    """The layers of each wall and column.
+
+    Above a low wall, the walls next to it end differently. So each height at which something ends
+    starts a new plan with only the walls and columns that go on.
+    """
+    joints = cluster([end for axis in plan.axes for end in (axis.start, axis.end)], JOIN_MM * mm)
+    wall_tops = [wall_height(model, wall) or 0.0 for wall in model.walls]
+    column_tops = [wall_height(model, column) or 0.0 for column in model.columns]
+    tops = sorted({*wall_tops, *column_tops})
+    if len(tops) > MAX_HEIGHTS:
+        raise ProcessingError(
+            "too_complex", f"Walls and columns have more than {MAX_HEIGHTS} different heights."
+        )
+    walls: list[list[Layer]] = [[] for _ in model.walls]
+    columns: list[list[Layer]] = [[] for _ in model.columns]
+    shapes = [column_polygon(column.shape, plan.origin) for column in model.columns]
+
+    bottom = 0.0
+    for top in tops:
+        standing = [index for index, height in enumerate(column_tops) if height >= top]
+        posts = _apart([shapes[index] for index in standing], GRID_MM * mm)
+        for index, area in zip(standing, posts, strict=True):
+            columns[index].append(Layer(bottom, top, _solid_parts(area, JOIN_MM * mm)))
+        going_on = [index for index, height in enumerate(wall_tops) if height >= top]
+        axes = _going_on(plan.axes, going_on, joints)
+        footprints, _ = wall_footprints(axes, posts, mm)
+        for index, area in zip(going_on, footprints, strict=True):
+            walls[index].append(Layer(bottom, top, _solid_parts(area, JOIN_MM * mm)))
+        bottom = top
+
+    openings: dict[str, list[m.Opening]] = defaultdict(list)
+    for opening in model.openings:
+        openings[opening.wall_id].append(opening)
+    for index, wall in enumerate(model.walls):
+        gaps = [_gap(model, opening) for opening in openings[wall.id]]
+        if gaps:
+            walls[index] = _with_gaps(walls[index], plan.axes[index], gaps, mm)
+    return walls, columns
+
+
+def _going_on(axes: list[Axis], chosen: list[int], joints: list[list[int]]) -> list[Axis]:
+    """The chosen walls. One that is left alone at a corner takes over the place of the others.
+
+    `joints` are groups of wall ends that meet: twice the number of the wall, plus one for its end.
+    """
+    staying = set(chosen)
+    longer = [[0.0, 0.0] for _ in axes]
+    for ends in joints:
+        left = [end for end in ends if end // 2 in staying]
+        if len(ends) == len(left) or len(left) != 1:
+            continue
+        index, side = divmod(left[0], 2)
+        # As far as the outer face of a wall at a right angle, and not at all for one in line.
+        longer[index][side] = max(
+            axes[other // 2].half * abs(cross(axes[index].direction, axes[other // 2].direction))
+            for other in ends
+            if other != left[0]
+        )
+    result = []
+    for index in chosen:
+        axis, (before, after) = axes[index], longer[index]
+        if before or after:
+            axis = Axis(axis.at(-before), axis.at(axis.length + after), axis.half)
+        result.append(axis)
+    return result
+
+
+def _solid_parts(area, thinnest: float) -> MultiPolygon:
+    """Without pieces that are nowhere as thick as this. They come from lines that almost meet."""
+    parts = polygon_parts(area)
+    cores = shapely.buffer(parts, -thinnest / 2.0, join_style="mitre")
+    return MultiPolygon(
+        [part for part, core in zip(parts, cores, strict=True) if not core.is_empty]
+    )
+
+
+def _apart(shapes: Sequence[Polygon], grid: float) -> list[Polygon | MultiPolygon]:
+    """Where columns overlap, the place belongs to the first one."""
+    result: list[Polygon | MultiPolygon] = []
+    for index, shape in enumerate(shapes):
+        earlier = [other for other in shapes[:index] if other.intersects(shape)]
+        result.append(difference(shape, union(earlier, grid), grid) if earlier else shape)
+    return result
+
+
+@dataclass(frozen=True)
+class _Gap:
+    low: float
+    high: float
+    bottom: float
+    top: float
+
+
+def _gap(model: m.BuildingModel, opening: m.Opening) -> _Gap:
+    bottom, top = opening_span(model, opening)
+    assert bottom is not None and top is not None
+    half = opening.width / 2.0
+    return _Gap(opening.position - half, opening.position + half, bottom, top)
+
+
+def _with_gaps(layers: list[Layer], axis: Axis, gaps: list[_Gap], mm: float) -> list[Layer]:
+    """Cuts openings through the whole thickness of a wall."""
+    join = JOIN_MM * mm
+    height = layers[-1].top
+    # A lintel or parapet thinner than the tolerance would only be a rounding error.
+    gaps = [
+        _Gap(
+            gap.low,
+            gap.high,
+            0.0 if gap.bottom < join else gap.bottom,
+            height if gap.top > height - join else gap.top,
+        )
+        for gap in gaps
+    ]
+    corners = shapely.get_coordinates([layer.area for layer in layers])
+    # Beyond everything that corners add to the thickness.
+    reach = max((abs(axis.locate((x, y))[1]) for x, y in corners.tolist()), default=0.0) + join
+    heights = {height for layer in layers for height in (layer.bottom, layer.top)}
+    heights |= {edge for gap in gaps for edge in (gap.bottom, gap.top)}
+    result = []
+    for bottom, top in itertools.pairwise(sorted(heights)):
+        middle = (bottom + top) / 2.0
+        area = next(layer.area for layer in layers if layer.bottom < middle < layer.top)
+        cuts = [
+            axis.strip(gap.low, gap.high, reach) for gap in gaps if gap.bottom < middle < gap.top
+        ]
+        if cuts:
+            left = polygon_parts(difference(area, union(cuts, GRID_MM * mm), GRID_MM * mm))
+            area = MultiPolygon([part for part in left if _length(part, axis) > CRACK_MM * mm])
+        result.append(Layer(bottom, top, area))
+    return result
+
+
+def _length(part: Polygon, axis: Axis) -> float:
+    """How far a piece of a wall goes along it."""
+    along = [axis.locate((x, y))[0] for x, y in part.exterior.coords]
+    return max(along) - min(along)
+
+
+# --- Floor ---
+
+
+def _slabs(model: m.BuildingModel, plan: PlanGeometry) -> tuple[list[Layer], list[str]]:
+    """A floor below every part of the building that encloses a room, up to its outer face."""
+    thickness = model.heights.slab
+    if thickness is None:
+        return [], ["There is no floor, because its thickness is not set."]
+    outlines = [Polygon(part.exterior) for part in polygon_parts(plan.solid)]
+    enclosing = [
+        outline
+        for outline in outlines
+        if any(outline.contains(space.polygon.representative_point()) for space in plan.spaces)
+    ]
+    if not enclosing:
+        return [], ["There is no floor, because the walls do not enclose a room."]
+    floors = polygon_parts(union(enclosing, GRID_MM / MM_PER_UNIT[model.unit]))
+    return [Layer(-thickness, 0.0, floor) for floor in floors], []

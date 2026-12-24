@@ -1,4 +1,4 @@
-"""HTTP surface of the CAD processor. Stateless: a file comes in, JSON goes out."""
+"""HTTP surface of the CAD processor. Stateless: a document comes in, another one goes out."""
 
 import asyncio
 import base64
@@ -13,11 +13,12 @@ from typing import Annotated
 
 from fastapi import Depends, FastAPI, Request
 from fastapi.responses import FileResponse, JSONResponse
+from pydantic import BaseModel
 from starlette.background import BackgroundTask
 
 from app.config import Settings, get_settings
 from app.errors import ProcessingError
-from app.runner import run_detect, run_parse, run_resolve
+from app.runner import run_build, run_detect, run_parse, run_resolve
 from app.security import SignedBody, verify
 
 logger = logging.getLogger("cad_processor")
@@ -62,10 +63,8 @@ async def parse(request: Request, settings: Config) -> FileResponse:
         source, target = workdir / "source.dxf", workdir / "ir.json"
         await _receive(request, signed, source, settings.max_upload_bytes)
         summary = await run_parse(source, target, settings)
-        digest = await asyncio.to_thread(_sha256, target)
-    encoded = base64.urlsafe_b64encode(summary.model_dump_json().encode()).decode()
-    # With the hash, the caller can store the answer and send it back later without reading it.
-    return _answer(target, {"X-Drawing-Summary": encoded, "X-Content-Sha256": digest})
+        headers = await _description(target, summary)
+    return _answer(target, headers)
 
 
 @app.post("/v1/detect")
@@ -92,6 +91,17 @@ async def resolve(request: Request, settings: Config) -> FileResponse:
     return _answer(target)
 
 
+@app.post("/v1/build")
+async def build(request: Request, settings: Config) -> FileResponse:
+    slots = request.app.state.slots
+    async with _workspace(request, settings, slots) as (workdir, signed):
+        source, target = workdir / "model.json", workdir / "model.glb"
+        await _receive(request, signed, source, settings.max_model_bytes)
+        summary = await run_build(source, target, settings)
+        headers = await _description(target, summary)
+    return _answer(target, headers, "model/gltf-binary")
+
+
 @asynccontextmanager
 async def _workspace(
     request: Request, settings: Settings, slots: asyncio.Semaphore
@@ -112,10 +122,19 @@ async def _workspace(
             raise
 
 
-def _answer(target: Path, headers: dict[str, str] | None = None) -> FileResponse:
+async def _description(target: Path, summary: BaseModel) -> dict[str, str]:
+    """With the hash, the caller can store the answer and send it back without reading it."""
+    encoded = base64.urlsafe_b64encode(summary.model_dump_json().encode()).decode()
+    digest = await asyncio.to_thread(_sha256, target)
+    return {"X-Summary": encoded, "X-Content-Sha256": digest}
+
+
+def _answer(
+    target: Path, headers: dict[str, str] | None = None, media_type: str = "application/json"
+) -> FileResponse:
     return FileResponse(
         target,
-        media_type="application/json",
+        media_type=media_type,
         headers=headers,
         background=BackgroundTask(shutil.rmtree, target.parent, ignore_errors=True),
     )

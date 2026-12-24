@@ -13,6 +13,7 @@ from app.main import app
 from app.pipeline import parse_drawing
 from app.security import sign
 from tests.conftest import SAMPLES
+from tests.test_plan import house, model
 
 SECRET = "a-secret-that-is-long-enough-for-tests"
 
@@ -59,7 +60,7 @@ def test_parses_a_drawing(client, tmp_path):
     assert int(response.headers["content-length"]) == len(response.content)
     document = response.json()
     assert response.headers["x-content-sha256"] == hashlib.sha256(response.content).hexdigest()
-    summary = json.loads(base64.urlsafe_b64decode(response.headers["x-drawing-summary"]))
+    summary = json.loads(base64.urlsafe_b64decode(response.headers["x-summary"]))
     assert summary["entity_count"] == len(document["entities"]) > 100
     assert list(tmp_path.glob("cad-*")) == []  # nothing left behind
 
@@ -144,6 +145,43 @@ def test_detects_and_resolves(client, tmp_path, apartment_ir):
     resolved = post(client, json.dumps(detection["model"]).encode(), path="/v1/resolve")
     assert resolved.status_code == 200, resolved.text
     assert resolved.json() == detection["resolution"]
+    assert list(tmp_path.glob("cad-*")) == []
+
+
+def test_builds_a_model(client, tmp_path):
+    body = json.loads(model(house()).model_dump_json())
+    body["heights"] |= {"wall": 3000, "slab": 200}
+    response = post(client, json.dumps(body).encode(), path="/v1/build")
+    assert response.status_code == 200, response.text
+    assert response.headers["content-type"] == "model/gltf-binary"
+    assert response.content[:4] == b"glTF"
+    assert int(response.headers["content-length"]) == len(response.content)
+    assert response.headers["x-content-sha256"] == hashlib.sha256(response.content).hexdigest()
+    summary = json.loads(base64.urlsafe_b64decode(response.headers["x-summary"]))
+    assert {group["kind"]: group["count"] for group in summary["groups"]} == {
+        "external_wall": 4,
+        "internal_wall": 1,
+        "slab": 1,
+    }
+    assert summary["size"] == pytest.approx([5.3, 4.3, 3.2])
+    assert list(tmp_path.glob("cad-*")) == []
+
+
+def test_an_incomplete_model_is_not_built(client, tmp_path):
+    response = post(client, model(house()).model_dump_json().encode(), path="/v1/build")
+    assert response.status_code == 422
+    assert response.json()["error"] == {
+        "code": "model_incomplete",
+        "message": "Heights are missing for: the storey.",
+        "retryable": False,
+    }
+    assert list(tmp_path.glob("cad-*")) == []
+
+
+def test_slow_build_is_stopped(client, tmp_path):
+    configure(build_timeout_seconds=0.05)
+    response = post(client, model(house()).model_dump_json().encode(), path="/v1/build")
+    assert response.json()["error"]["code"] == "processing_timeout"
     assert list(tmp_path.glob("cad-*")) == []
 
 

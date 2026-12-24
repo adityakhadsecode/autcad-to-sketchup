@@ -3,6 +3,7 @@
 Usage: python -m app.job MEMORY_LIMIT_MB parse  SOURCE.dxf OUTPUT.json MAX_ENTITIES
        python -m app.job MEMORY_LIMIT_MB detect IR.json OUTPUT.json OPTIONS.json
        python -m app.job MEMORY_LIMIT_MB resolve MODEL.json OUTPUT.json
+       python -m app.job MEMORY_LIMIT_MB build MODEL.json OUTPUT.glb
 
 Writes the answer to OUTPUT and one JSON line to stdout: {"ok": true, "summary": {...} or null} or
 {"ok": false, "error": {"code": ..., "message": ...}}.
@@ -44,7 +45,27 @@ def _resolve(source: Path, target: Path) -> None:
     target.write_text(resolve(model).model_dump_json(), encoding="utf-8")
 
 
-COMMANDS = {"parse": _parse, "detect": _detect, "resolve": _resolve}
+def _build(source: Path, target: Path) -> dict:
+    from app.exporters.glb import offset, write_glb
+    from app.geometry.building import build
+    from app.schemas.model import BuildingModel
+    from app.schemas.solid import SolidSummary
+
+    started = time.monotonic()
+    building = build(BuildingModel.model_validate_json(source.read_bytes()))
+    write_glb(building, target)
+    return SolidSummary(
+        groups=building.groups(),
+        openings=building.openings,
+        triangles=sum(len(element.solid.triangles) for element in building.elements),
+        size=building.size(),
+        offset=offset(building),
+        notes=building.notes,
+        duration_ms=int((time.monotonic() - started) * 1000),
+    ).model_dump(mode="json")
+
+
+COMMANDS = {"parse": _parse, "detect": _detect, "resolve": _resolve, "build": _build}
 
 
 def main() -> None:
@@ -72,7 +93,8 @@ def main() -> None:
         message = f"The data does not have the expected form. {problems}"[:500]
         result = {"ok": False, "error": {"code": "bad_request", "message": message}}
     except MemoryError:
-        message = "The drawing needs more memory than is allowed. Remove unused content and retry."
+        what = "3D model" if command == "build" else "drawing"
+        message = f"The {what} needs more memory than is allowed. Remove unused content and retry."
         result = {"ok": False, "error": {"code": "resource_exhausted", "message": message}}
     print(json.dumps(result), flush=True)
 

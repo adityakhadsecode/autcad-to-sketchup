@@ -69,13 +69,41 @@
               "type": "null"
             }
           ]
+        },
+        "opening": {
+          "default": null,
+          "anyOf": [
+            {
+              "type": "number",
+              "exclusiveMinimum": 0,
+              "maximum": 1000000000000
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "slab": {
+          "default": null,
+          "anyOf": [
+            {
+              "type": "number",
+              "exclusiveMinimum": 0,
+              "maximum": 1000000000000
+            },
+            {
+              "type": "null"
+            }
+          ]
         }
       },
       "required": [
         "wall",
         "door",
         "window_sill",
-        "window_head"
+        "window_head",
+        "opening",
+        "slab"
       ],
       "additionalProperties": false
     },

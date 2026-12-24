@@ -98,6 +98,8 @@ class Heights(Model):
     door: Length | None = None
     window_sill: Distance | None = None
     window_head: Length | None = None
+    opening: Length | None = None
+    slab: Length | None = None
 
 
 class BuildingModel(Model):
@@ -121,6 +123,8 @@ IssueCode = Literal[
     "walls_overlap",
     "opening_outside_wall",
     "openings_overlap",
+    "opening_height",
+    "opening_at_joint",
     "room_not_enclosed",
     "door_without_wall",
     "curved_wall",
@@ -148,10 +152,16 @@ class ResolvedRoom(Model):
     label_point: Point
 
 
+class MissingHeight(Model):
+    height: Literal["wall", "door", "window_sill", "window_head", "opening"]
+    element_ids: list[str]
+
+
 class Resolution(Model):
     walls: list[ResolvedWall]
     rooms: list[ResolvedRoom]
     issues: list[ModelIssue]
+    missing: list[MissingHeight] = Field(default_factory=list)
 
 
 # --- Detection ---

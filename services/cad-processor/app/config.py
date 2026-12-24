@@ -18,6 +18,7 @@ class Settings(BaseSettings):
     parse_timeout_seconds: float = 120.0
     detect_timeout_seconds: float = 60.0
     resolve_timeout_seconds: float = 20.0
+    build_timeout_seconds: float = 60.0
     memory_limit_mb: int = 2048
     max_concurrent_jobs: int = 2
     #: Checks of an edited model are short and someone waits for them, so they have their own slots.

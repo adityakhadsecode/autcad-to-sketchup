@@ -16,6 +16,7 @@ import shapely
 from shapely import MultiPolygon, Point, Polygon, STRtree
 
 from app.geometry.diagnostics import plural
+from app.geometry.overlay import GRID_MM, difference, differences, union
 from app.schemas import model as m
 from app.schemas.ir import MM_PER_UNIT
 
@@ -75,13 +76,12 @@ class Axis:
         return dot(offset, self.direction), dot(offset, self.normal)
 
     def quad(self) -> Polygon:
+        return self.strip(0.0, self.length, self.half)
+
+    def strip(self, low: float, high: float, half: float) -> Polygon:
+        """The part between two places along the wall."""
         return Polygon(
-            [
-                self.at(0.0, -self.half),
-                self.at(self.length, -self.half),
-                self.at(self.length, self.half),
-                self.at(0.0, self.half),
-            ]
+            [self.at(low, -half), self.at(high, -half), self.at(high, half), self.at(low, half)]
         )
 
 
@@ -139,7 +139,7 @@ class _End:
     half: float
 
 
-def _cluster(points: Sequence[Vec], tolerance: float) -> list[list[int]]:
+def cluster(points: Sequence[Vec], tolerance: float) -> list[list[int]]:
     """Groups points that lie within `tolerance` of each other, also through other points."""
     if not points:
         return []
@@ -202,7 +202,7 @@ def _outlines(axes: Sequence[Axis], join: float) -> list[Polygon]:
     points = [point for axis in axes for point in (axis.start, axis.end)]
     corners: list[list[tuple[list[Vec], list[Vec]] | None]] = [[None, None] for _ in axes]
     nodes: dict[tuple[int, int], Vec] = {}
-    for group in _cluster(points, join):
+    for group in cluster(points, join):
         if len(group) < 2 or len({index // 2 for index in group}) < len(group):
             continue
         node = points[group[0]]
@@ -239,7 +239,7 @@ def _outlines(axes: Sequence[Axis], join: float) -> list[Polygon]:
 
 
 def _separate(
-    axes: Sequence[Axis], outlines: list[Polygon], join: float
+    axes: Sequence[Axis], outlines: list[Polygon], join: float, grid: float
 ) -> tuple[list[Polygon | MultiPolygon], list[tuple[int, int]]]:
     """Removes overlaps: a wall that ends inside another one stops at its face.
 
@@ -275,7 +275,7 @@ def _separate(
     for index in _ordered(overlapping, before, rank):
         earlier = [outlines[other] for other in overlapping[index] if other in placed]
         if earlier:
-            result[index] = shapely.difference(outlines[index], shapely.union_all(earlier))
+            result[index] = difference(outlines[index], union(earlier, grid), grid)
         placed.add(index)
     return result, stacked
 
@@ -316,17 +316,24 @@ def _ordered(items: Iterable[int], before: dict[int, set[int]], rank: dict) -> I
 # --- Spaces ---
 
 
-def _parts(geometry) -> list[Polygon]:
-    return [part for part in shapely.get_parts(geometry) if part.geom_type == "Polygon"]
+def polygon_parts(geometry) -> list[Polygon]:
+    return [
+        part
+        for part in shapely.get_parts(geometry)
+        if part.geom_type == "Polygon" and not part.is_empty
+    ]
 
 
 def _holes(solid) -> list[Polygon]:
-    return [Polygon(ring) for part in _parts(solid) for ring in part.interiors]
+    return [Polygon(ring) for part in polygon_parts(solid) for ring in part.interiors]
 
 
 def _close_cracks(solid, width: float):
     """Fills cracks narrower than `width`, but only when that encloses more rooms."""
     closed = solid.buffer(width / 2.0, join_style="mitre").buffer(-width / 2.0, join_style="mitre")
+    if not closed.is_valid:
+        # Mitred corners next to each other can cross.
+        closed = shapely.make_valid(closed, method="structure", keep_collapsed=False)
     minimum = width * width * 100.0
     count = sum(hole.area > minimum for hole in _holes(solid))
     return closed if sum(hole.area > minimum for hole in _holes(closed)) > count else solid
@@ -340,7 +347,7 @@ def _find_spaces(solid, minimum_area: float) -> list[Space]:
         # Free-standing walls and columns inside a room do not belong to it.
         space = hole.difference(solid)
         if space.geom_type != "Polygon":
-            space = max(_parts(space), key=lambda part: part.area, default=None)
+            space = max(polygon_parts(space), key=lambda part: part.area, default=None)
         if space is None or space.area < minimum_area:
             continue
         radius = shapely.maximum_inscribed_circle(space, tolerance=math.sqrt(space.area) / 50.0)
@@ -348,11 +355,12 @@ def _find_spaces(solid, minimum_area: float) -> list[Space]:
     return sorted(spaces, key=lambda item: -item.polygon.area)
 
 
-def _exposures(axes: Sequence[Axis], solid, step: float, reach: float) -> list[m.Exposure | None]:
+def _exposures(axes: Sequence[Axis], solid, mm: float) -> list[m.Exposure | None]:
     """Looks at both sides of each wall: outside of the building, or a room."""
     if not axes or solid.is_empty:
         return [None] * len(axes)
-    building = shapely.union_all([Polygon(part.exterior) for part in _parts(solid)])
+    step, reach = 500.0 * mm, 10.0 * mm
+    building = union([Polygon(part.exterior) for part in polygon_parts(solid)], GRID_MM * mm)
     points: list[Vec] = []
     owner: list[tuple[int, int]] = []
     for index, axis in enumerate(axes):
@@ -382,25 +390,38 @@ def _exposures(axes: Sequence[Axis], solid, step: float, reach: float) -> list[m
     return result
 
 
+def local_axes(model: m.BuildingModel, origin: Vec) -> list[Axis]:
+    """Centre lines relative to `origin`. Walls without a thickness become hairlines."""
+    hairline = CRACK_MM / MM_PER_UNIT[model.unit] / 2.0
+    return [
+        Axis(
+            (wall.start[0] - origin[0], wall.start[1] - origin[1]),
+            (wall.end[0] - origin[0], wall.end[1] - origin[1]),
+            (wall.thickness or 0.0) / 2.0 or hairline,
+        )
+        for wall in model.walls
+    ]
+
+
+def wall_footprints(
+    axes: Sequence[Axis], columns: Sequence[Polygon | MultiPolygon], mm: float
+) -> tuple[list[Polygon | MultiPolygon], list[tuple[int, int]]]:
+    """Footprints that touch but do not overlap, and pairs of walls that lie on each other."""
+    join, grid = JOIN_MM * mm, GRID_MM * mm
+    footprints, stacked = _separate(axes, _outlines(axes, join), join, grid)
+    if columns and footprints:
+        # Walls stop at the faces of columns.
+        footprints = list(differences(footprints, union(columns, grid), grid))
+    return footprints, stacked
+
+
 def build_plan(model: m.BuildingModel) -> PlanGeometry:
     mm = 1.0 / MM_PER_UNIT[model.unit]
     origin = model_origin(model)
-
-    def local(point: Vec) -> Vec:
-        return (point[0] - origin[0], point[1] - origin[1])
-
-    hairline = CRACK_MM * mm / 2.0
-    axes = [
-        Axis(local(wall.start), local(wall.end), (wall.thickness or 0.0) / 2.0 or hairline)
-        for wall in model.walls
-    ]
-    outlines = _outlines(axes, JOIN_MM * mm)
-    footprints, stacked = _separate(axes, outlines, JOIN_MM * mm)
+    axes = local_axes(model, origin)
     columns = [column_polygon(column.shape, origin) for column in model.columns]
-    if columns:
-        # Walls stop at the faces of columns.
-        footprints = list(shapely.difference(footprints, shapely.union_all(columns)))
-    solid = shapely.union_all([*footprints, *columns])
+    footprints, stacked = wall_footprints(axes, columns, mm)
+    solid = union([*footprints, *columns], GRID_MM * mm)
     if not solid.is_empty:
         solid = _close_cracks(solid, CRACK_MM * mm)
     return PlanGeometry(
@@ -409,7 +430,7 @@ def build_plan(model: m.BuildingModel) -> PlanGeometry:
         footprints=footprints,
         solid=solid,
         spaces=_find_spaces(solid, MIN_ROOM_M2 * (1000.0 * mm) ** 2),
-        exposure=_exposures(axes, solid, 500.0 * mm, 10.0 * mm),
+        exposure=_exposures(axes, solid, mm),
         stacked=stacked,
     )
 
@@ -430,8 +451,8 @@ def _rings(polygon: Polygon):
     return [clean.exterior, *clean.interiors]
 
 
-def resolve(model: m.BuildingModel) -> m.Resolution:
-    plan = build_plan(model)
+def resolve(model: m.BuildingModel, plan: PlanGeometry | None = None) -> m.Resolution:
+    plan = plan or build_plan(model)
     mm = 1.0 / MM_PER_UNIT[model.unit]
     smallest = (JOIN_MM * mm) ** 2
     walls = [
@@ -439,7 +460,7 @@ def resolve(model: m.BuildingModel) -> m.Resolution:
             wall_id=wall.id,
             footprint=[
                 polygon_rings(part, plan.origin)
-                for part in _parts(footprint)
+                for part in polygon_parts(footprint)
                 if part.area > smallest and wall.thickness
             ],
             exposure=exposure,
@@ -464,11 +485,51 @@ def resolve(model: m.BuildingModel) -> m.Resolution:
     issues = [
         *_thickness_issues(model),
         *_opening_issues(model, mm),
+        *_height_issues(model, mm),
+        *_joint_issues(model, plan, mm),
         *_overlap_issues(model, plan),
         *_loose_ends(model, plan, mm),
         *room_issues,
     ]
-    return m.Resolution(walls=walls, rooms=rooms, issues=issues)
+    return m.Resolution(walls=walls, rooms=rooms, issues=issues, missing=missing_heights(model))
+
+
+# --- Heights ---
+
+
+def wall_height(model: m.BuildingModel, element: m.Wall | m.Column) -> float | None:
+    return element.height or model.heights.wall
+
+
+def opening_span(model: m.BuildingModel, opening: m.Opening) -> tuple[float | None, float | None]:
+    """Lower and upper edge above the floor. None where nobody has said."""
+    heights = model.heights
+    if opening.kind == "window":
+        bottom = heights.window_sill if opening.sill is None else opening.sill
+        usual = heights.window_head
+    else:
+        bottom = opening.sill or 0.0
+        usual = heights.door if opening.kind == "door" else heights.opening
+    if opening.height is None:
+        return bottom, usual
+    return bottom, None if bottom is None else bottom + opening.height
+
+
+def missing_heights(model: m.BuildingModel) -> list[m.MissingHeight]:
+    lacking: dict[str, list[str]] = defaultdict(list)
+    for element in (*model.walls, *model.columns):
+        if wall_height(model, element) is None:
+            lacking["wall"].append(element.id)
+    for opening in model.openings:
+        bottom, _ = opening_span(model, opening)
+        if bottom is None:
+            lacking["window_sill"].append(opening.id)
+        if opening.height is None:
+            key = "window_head" if opening.kind == "window" else opening.kind
+            if getattr(model.heights, key) is None:
+                lacking[key].append(opening.id)
+    order = ("wall", "door", "window_sill", "window_head", "opening")
+    return [m.MissingHeight(height=key, element_ids=lacking[key]) for key in order if lacking[key]]
 
 
 def containing(areas: Sequence[Polygon], points: Sequence[Vec]) -> list[int | None]:
@@ -572,6 +633,70 @@ def _opening_issues(model: m.BuildingModel, mm: float) -> list[m.ModelIssue]:
                 message = f"A {first.kind} and a {second.kind} overlap in the same wall."
                 add("openings_overlap", message, [first, second], axis.at(second.position))
     return issues
+
+
+KIND_NAMES = {"door": "door", "window": "window", "opening": "passage"}
+
+
+def _height_issues(model: m.BuildingModel, mm: float) -> list[m.ModelIssue]:
+    walls = {wall.id: wall for wall in model.walls}
+    issues = []
+    for opening in model.openings:
+        wall = walls.get(opening.wall_id)
+        bottom, top = opening_span(model, opening)
+        if wall is None or bottom is None or top is None:
+            continue
+        name, limit = KIND_NAMES[opening.kind], wall_height(model, wall)
+        if top <= bottom:
+            message = f"The top of a {name} is not above its sill."
+        elif limit is not None and top > limit + JOIN_MM * mm:
+            message = f"A {name} is higher than its wall."
+        else:
+            continue
+        issues.append(
+            m.ModelIssue(
+                code="opening_height",
+                severity="error",
+                message=message,
+                element_ids=[opening.id],
+                location=Axis(wall.start, wall.end, 0.0).at(opening.position),
+            )
+        )
+    return issues
+
+
+def _joint_issues(model: m.BuildingModel, plan: PlanGeometry, mm: float) -> list[m.ModelIssue]:
+    """Openings that cut into the corner with another wall, or into a column."""
+    places = {wall.id: index for index, wall in enumerate(model.walls)}
+    openings = [opening for opening in model.openings if opening.wall_id in places]
+    if not openings:
+        return []
+    columns = [column_polygon(column.shape, plan.origin) for column in model.columns]
+    tree = STRtree([*plan.footprints, *columns])
+    issues = []
+    for opening in openings:
+        index = places[opening.wall_id]
+        axis = plan.axes[index]
+        low, high = opening.position - opening.width / 2.0, opening.position + opening.width / 2.0
+        gap = axis.strip(low, high, axis.half)
+        # Drawings are often off by a little.
+        others = [other for other in tree.query(gap, "intersects").tolist() if other != index]
+        shared = sum(tree.geometries[other].intersection(gap).area for other in others)
+        if shared > CRACK_MM * mm * 2.0 * axis.half:
+            issues.append(
+                m.ModelIssue(
+                    code="opening_at_joint",
+                    severity="warning",
+                    message=f"A {KIND_NAMES[opening.kind]} reaches into another wall or a column.",
+                    element_ids=[opening.id],
+                    location=_drawn(axis.at(opening.position), plan.origin),
+                )
+            )
+    return issues
+
+
+def _drawn(point: Vec, origin: Vec) -> Vec:
+    return (point[0] + origin[0], point[1] + origin[1])
 
 
 def _overlap_issues(model: m.BuildingModel, plan: PlanGeometry) -> list[m.ModelIssue]:

@@ -13,6 +13,8 @@ ErrorCode = Literal[
     "invalid_dxf",
     "empty_drawing",
     "too_complex",
+    "model_incomplete",
+    "geometry_failed",
     "processing_timeout",
     "resource_exhausted",
     "processor_busy",

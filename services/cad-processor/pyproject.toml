@@ -10,6 +10,7 @@ dependencies = [
   "pydantic>=2.12",
   "pydantic-settings>=2.10",
   "shapely>=2.1",
+  "trimesh>=4.9",
   "uvicorn>=0.40",
 ]
 

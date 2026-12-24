@@ -10,6 +10,7 @@ from pathlib import Path
 from app.config import Settings
 from app.errors import ProcessingError
 from app.schemas.ir import DrawingSummary
+from app.schemas.solid import SolidSummary
 
 logger = logging.getLogger("cad_processor")
 
@@ -68,6 +69,19 @@ async def run_resolve(source: Path, target: Path, settings: Settings) -> None:
     )
 
 
+async def run_build(source: Path, target: Path, settings: Settings) -> SolidSummary:
+    summary = await _run(
+        settings,
+        settings.build_timeout_seconds,
+        f"Building the 3D model took longer than {settings.build_timeout_seconds:g} seconds. "
+        "Try a plan with fewer elements.",
+        "build",
+        source,
+        target,
+    )
+    return SolidSummary.model_validate(summary)
+
+
 async def _run(settings: Settings, timeout: float, timeout_message: str, *arguments: Path | str):
     process = await asyncio.create_subprocess_exec(
         sys.executable,
@@ -106,4 +120,7 @@ async def _run(settings: Settings, timeout: float, timeout_message: str, *argume
         raise ProcessingError(
             "processor_error", "The drawing could not be processed because of an internal error."
         ) from None
+    if error["code"] == "geometry_failed":
+        # A mistake in our geometry, not in the plan.
+        logger.error("invalid geometry: %s", stderr.decode(errors="replace")[-_MAX_LOGGED_STDERR:])
     raise ProcessingError(error["code"], error["message"])

@@ -8,6 +8,7 @@ import {
   roleQuestionSchema,
   rolesSchema,
 } from "./model";
+import { solidSummarySchema } from "./solid";
 
 export const errorCodeSchema = z.enum([
   // Request problems
@@ -30,6 +31,8 @@ export const errorCodeSchema = z.enum([
   "invalid_dxf",
   "empty_drawing",
   "too_complex",
+  "model_incomplete",
+  "geometry_failed",
   "processing_timeout",
   "resource_exhausted",
   "processor_busy",
@@ -58,8 +61,11 @@ export type JobEvent = z.infer<typeof jobEventSchema>;
 
 export const jobSchema = z.object({
   id: z.string(),
-  /** `parse` reads the file, `detect` looks for walls and rooms. A detection follows every parse. */
-  type: z.enum(["parse", "detect"]),
+  /**
+   * `parse` reads the file, `detect` looks for walls and rooms. A detection follows every parse. `build`
+   * makes the 3D model when the user asks for it.
+   */
+  type: z.enum(["parse", "detect", "build"]),
   status: jobStatusSchema,
   attempts: z.int().nonnegative(),
   error: z.object({ code: errorCodeSchema, message: z.string() }).nullable(),
@@ -95,6 +101,16 @@ export const modelInfoSchema = z.object({
 });
 export type ModelInfo = z.infer<typeof modelInfoSchema>;
 
+/** The last 3D model that was built. The file is fetched separately. */
+export const solidInfoSchema = z.object({
+  /** The revision of the building model it shows. It is out of date when that has moved on. */
+  revision: z.int().positive(),
+  size_bytes: z.int().positive(),
+  summary: solidSummarySchema,
+  created_at: z.string(),
+});
+export type SolidInfo = z.infer<typeof solidInfoSchema>;
+
 export const projectListItemSchema = z.object({
   id: z.string(),
   name: z.string(),
@@ -113,8 +129,12 @@ export const projectSchema = z.object({
   created_at: z.string(),
   updated_at: z.string(),
   drawing: drawingSchema.nullable(),
+  /** The last job that read the drawing. */
   job: jobSchema.nullable(),
   model: modelInfoSchema.nullable(),
+  /** The last job that built a 3D model. The plan can be edited while it runs. */
+  build: jobSchema.nullable(),
+  solid: solidInfoSchema.nullable(),
 });
 export type Project = z.infer<typeof projectSchema>;
 

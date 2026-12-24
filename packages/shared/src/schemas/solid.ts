@@ -1,0 +1,35 @@
+/** 3D model: what the geometry engine built from a building model. The geometry itself is a GLB file. */
+import { z } from "zod";
+
+export const SOLID_SCHEMA_VERSION = "1.0.0";
+
+/** `wall`: a wall for which the plan does not show whether it is external. */
+export const solidKindSchema = z.enum(["external_wall", "internal_wall", "wall", "column", "slab"]);
+export type SolidKind = z.infer<typeof solidKindSchema>;
+
+export const solidSummarySchema = z.object({
+  schema_version: z.literal(SOLID_SCHEMA_VERSION),
+  /** Only kinds that occur. Every element is a closed solid of its own. */
+  groups: z.array(
+    z.object({
+      kind: solidKindSchema,
+      count: z.int().positive(),
+      /** In cubic metres, without the openings. */
+      volume: z.number().positive(),
+    }),
+  ),
+  /** Doors, windows and passages cut out of the walls. */
+  openings: z.int().nonnegative(),
+  triangles: z.int().positive(),
+  /** Width, depth and height in metres. */
+  size: z.tuple([z.number(), z.number(), z.number()]),
+  /**
+   * Added to the coordinates in the file, in metres, gives those of the drawing. Zero unless the drawing
+   * is far away from its origin, where 3D programs lose precision.
+   */
+  offset: z.tuple([z.number(), z.number()]),
+  /** What the model leaves out, written for the user. */
+  notes: z.array(z.string().max(300)).max(10),
+  duration_ms: z.int().nonnegative(),
+});
+export type SolidSummary = z.infer<typeof solidSummarySchema>;

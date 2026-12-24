@@ -7,9 +7,12 @@ from jsonschema import Draft202012Validator
 
 from app.detection.detect import detect
 from app.errors import ErrorCode
+from app.geometry.plan import resolve
+from app.job import COMMANDS
 from app.pipeline import parse_drawing, summarize
-from app.schemas.model import DetectionOptions
+from app.schemas.model import DetectionOptions, Heights
 from tests.conftest import REPO, SAMPLES
+from tests.test_plan import house, model, opening, wall
 
 SHARED = REPO / "packages" / "shared"
 
@@ -61,6 +64,25 @@ def test_detection_matches_the_shared_schema(sample):
     errors = validator("detection-result.schema.json").iter_errors(result)
     assert [error.message for error in errors] == []
     assert list(validator("building-model.schema.json").iter_errors(result["model"])) == []
+
+
+def test_build_summary_matches_the_shared_schema(tmp_path):
+    window = opening("w", "o0", 1500, 1200, "window")
+    building_model = model([*house(), wall("thin", (9000, 0), (9000, 900))], [window])
+    heights = Heights(wall=3000, window_sill=900, window_head=2100, slab=200)
+    source, target = tmp_path / "model.json", tmp_path / "model.glb"
+    source.write_text(building_model.model_copy(update={"heights": heights}).model_dump_json())
+    summary = COMMANDS["build"](source, target)
+    assert summary["notes"]
+    errors = validator("solid-summary.schema.json").iter_errors(summary)
+    assert [error.message for error in errors] == []
+
+
+def test_resolution_lists_missing_heights():
+    result = dumped(resolve(model(house(), [opening("w", "o0", 1500, 1200, "window")])))
+    assert [item["height"] for item in result["missing"]] == ["wall", "window_sill", "window_head"]
+    schema = validator("detection-result.schema.json").schema["properties"]["resolution"]
+    assert list(Draft202012Validator(schema).iter_errors(result)) == []
 
 
 def dumped(model) -> dict:

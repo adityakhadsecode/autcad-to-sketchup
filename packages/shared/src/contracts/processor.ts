@@ -12,17 +12,19 @@ export const PROCESSOR_PARSE_PATH = "/v1/parse";
 export const PROCESSOR_DETECT_PATH = "/v1/detect";
 /** Body: a `BuildingModel`. Answer: its `Resolution`. */
 export const PROCESSOR_RESOLVE_PATH = "/v1/resolve";
+/** Body: a `BuildingModel`. Answer: a GLB file, with a `SolidSummary` in the summary header. */
+export const PROCESSOR_BUILD_PATH = "/v1/build";
 
 export const PROCESSOR_HEADERS = {
   timestamp: "x-timestamp",
-  /** Hash of the document in the body, in requests and in the answer to a parse request. */
+  /** Hash of the document in the body, in requests and in answers that are stored as they are. */
   contentSha256: "x-content-sha256",
   /** Options are optional. They come before the document, and have their own hash. */
   optionsLength: "x-options-length",
   optionsSha256: "x-options-sha256",
   signature: "x-signature",
-  /** Response only: base64url-encoded JSON `DrawingSummary`. */
-  summary: "x-drawing-summary",
+  /** Response only: what the document holds, as base64url-encoded JSON. */
+  summary: "x-summary",
 } as const;
 
 /** Requests older or newer than this are refused by the processor. */
