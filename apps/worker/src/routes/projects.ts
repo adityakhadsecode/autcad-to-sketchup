@@ -5,12 +5,14 @@ import {
   exportFormatSchema,
   saveModelSchema,
   startDetectionSchema,
+  suggestEditsSchema,
   updateProjectSchema,
 } from "@planform/shared";
 import { type Context, Hono } from "hono";
 import type { z } from "zod";
 import type { AppContext } from "../env";
 import { ApiError, notFound } from "../errors";
+import { suggestEdits } from "../services/ai-edits";
 import * as jobs from "../services/jobs";
 import { readModel, saveModel } from "../services/models";
 import * as projects from "../services/projects";
@@ -20,6 +22,8 @@ import { storeUpload } from "../services/uploads";
 const MAX_JSON_BYTES = 10_000;
 /** A drawing can have thousands of layers with long names. */
 const MAX_ROLES_BYTES = 1_000_000;
+/** The IDs of all selected elements. */
+const MAX_REQUEST_BYTES = 1_000_000;
 /** Enough for the largest model that `MODEL_LIMITS` allows in practice. */
 const MAX_MODEL_BYTES = 8_000_000;
 
@@ -153,6 +157,11 @@ export const projectRoutes = new Hono<AppContext>()
   .put("/:id/model", async (c) => {
     const { revision, model } = await readJson(c, saveModelSchema, MAX_MODEL_BYTES);
     return c.json(await saveModel(c.env, c.var.userId, c.req.param("id"), revision, model));
+  })
+
+  .post("/:id/suggestions", async (c) => {
+    const request = await readJson(c, suggestEditsSchema, MAX_REQUEST_BYTES);
+    return c.json(await suggestEdits(c.env, c.var.userId, c.req.param("id"), request));
   })
 
   .get("/:id/drawing/source", async (c) => {

@@ -28,10 +28,11 @@ export function PlanToolbar({ editor, state, underlay, onUnderlay }: {
               key={tool}
               type="button"
               aria-pressed={active}
+              disabled={state.suggested}
               title={`${label} (${key})`}
               onClick={() => editor.setTool(tool)}
-              className={`flex h-8 shrink-0 items-center justify-center gap-1.5 rounded-sm px-2 text-sm focus-visible:-outline-offset-2 max-md:h-9 max-md:min-w-0 max-md:flex-1 max-md:px-1 ${
-                active ? "bg-action text-white" : "text-muted hover:bg-raised hover:text-ink"
+              className={`flex h-8 shrink-0 items-center justify-center gap-1.5 rounded-sm px-2 text-sm focus-visible:-outline-offset-2 max-md:h-9 max-md:min-w-0 max-md:flex-1 max-md:px-1 disabled:cursor-not-allowed disabled:opacity-50 ${
+                active ? "bg-action text-white" : "text-muted enabled:hover:bg-raised enabled:hover:text-ink"
               }`}
             >
               <Icon name={tool} />
@@ -67,7 +68,7 @@ export function HistoryButtons({ editor, state }: { editor: PlanEditor; state: E
         className="shrink-0 focus-visible:-outline-offset-2"
         aria-label="Undo"
         title="Undo (Ctrl+Z)"
-        disabled={!state.canUndo}
+        disabled={!state.canUndo || state.suggested}
         onClick={() => editor.undo()}
       >
         <Icon name="undo" />
@@ -78,7 +79,7 @@ export function HistoryButtons({ editor, state }: { editor: PlanEditor; state: E
         className="shrink-0 focus-visible:-outline-offset-2"
         aria-label="Redo"
         title="Redo (Ctrl+Shift+Z)"
-        disabled={!state.canRedo}
+        disabled={!state.canRedo || state.suggested}
         onClick={() => editor.redo()}
       >
         <Icon name="redo" />

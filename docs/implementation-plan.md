@@ -68,7 +68,8 @@ One feature at a time, each finished with tests and documentation before the nex
 3. **Roofs** (done): flat, one slope, gable and hip over any outline. Chosen in the plan, built in 3D and exported.
 4. **Furniture** (done): outline, kind and front found in the drawing, corrected in the plan, built in 3D as simple forms.
 5. **More elements and better recognition**, such as curved walls. Worth most with real drawings to measure on.
-6. **AI-assisted editing**: the AI proposes changes to the plan, which are checked like those of a person.
+6. **AI-assisted editing** (done, not yet tried with a real AI): the AI proposes changes to the plan, which are checked
+   like those of a person. It picks elements and kinds of changes, and never a size.
 7. **DWG**: waits for a decision about the licence, see the risks below.
 
 ## Risks
@@ -80,6 +81,6 @@ One feature at a time, each finished with tests and documentation before the nex
 | AutoCAD Architecture objects (`AEC_*`) are proprietary and carry no readable geometry | Walls silently missing | Detected and reported with instructions to use `EXPORTTOAUTOCAD` |
 | **ODA File Converter licensing.** The [agreement for the free tools](https://www.opendesign.com/files/2025-09/ODA%20Community%20User%20Agreement%2009-2025.pdf) rules out using them as part of a commercial application. Use on the web is listed for the [Sustaining membership](https://www.opendesign.com/pricing), $7,500 in the first year and $4,500 after that (December 2026) | Blocks DWG as specified | Needs a decision, and a confirmation from ODA that a converter on a server is covered. Users can save as DXF meanwhile |
 | **SketchUp Free cannot import any of our files.** It only opens SketchUp files and pictures | Blocks students without a licence | The export page says so. SketchUp files (SKP) can only be written on Windows or macOS, so they would need a service of their own. To be decided |
-| Client drawings sent to a third-party AI provider | Confidentiality | Only names and counts are sent, the upload page says so, and the provider can be changed or left out |
+| Client drawings sent to a third-party AI provider | Confidentiality | Never the drawing: names and counts of layers, and for changes in words a description without coordinates. The pages say so, and the provider can be changed or left out |
 | Worker memory limit (128 MB) | Large files crash the API | Files and IR are streamed, never buffered |
 | Very large IR in the browser | Slow preview | Entity limit, batched paths, spatial index for picking |

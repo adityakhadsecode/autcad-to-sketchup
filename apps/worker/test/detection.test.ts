@@ -10,7 +10,7 @@ import {
 } from "@planform/shared";
 import { type MockInstance, afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { MAX_DELIVERIES } from "../src/queues/jobs";
-import { pickAnswers } from "../src/services/ai";
+import { pickAnswers } from "../src/services/ai-roles";
 import {
   Client,
   RESOLUTION,

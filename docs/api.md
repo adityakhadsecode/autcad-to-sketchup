@@ -25,6 +25,7 @@ Base path `/api`, same origin as the web app. All bodies are JSON except the upl
 | `POST /projects/:id/detection` `{user_roles}` | Stores what layers and blocks hold, and detects again. Replaces the plan | 202 |
 | `GET /projects/:id/model` | The plan: building model, resolution, detection report, open questions | 200 |
 | `PUT /projects/:id/model` `{revision, model}` | Saves an edited building model. Answers with the new revision and resolution | 200 |
+| `POST /projects/:id/suggestions` `{instruction, revision, selection}` | Asks the AI for changes to the plan. Changes nothing | 200 |
 | `POST /projects/:id/solid` | Builds the 3D model from the saved plan | 202 |
 | `GET /projects/:id/solid` | The last 3D model, see [The files](geometry.md#the-files). `?format=` is `glb` (default), `dae` or `obj`; `&download` adds a file name | 200, 304 |
 
@@ -50,6 +51,13 @@ the answer is 409 `conflict` and nothing is saved. The model is checked against 
 and resolved again by the processor before it is stored, so a stored plan always has a matching
 resolution. A plan cannot be saved while it is about to be replaced by a detection, or in a unit other than
 that of the drawing.
+
+**Suggested changes.** `revision` must be the saved one, otherwise the answer is 409 `conflict`. `selection` holds the IDs
+that "this" means. The answer has `edits` from a fixed list ([`edits.ts`](../packages/shared/src/schemas/edits.ts)), a
+`note` with a question or an explanation, and `dropped`, the number of entries that were not usable. Sizes are in the
+unit of the plan. The browser applies the edits and saves the plan like any other change. Errors: `bad_request` when a number
+in the text can be read in two ways, `too_many_requests` (429) after ten requests in a minute, and `ai_unavailable`
+(503) without a key or when the AI gave no usable answer in 50 seconds.
 
 **Building a 3D model.** The job is in `build`, not in `job`, because it leaves the drawing and the plan as
 they are. Only one job runs per drawing; another request answers 409. `solid` describes the last finished
@@ -116,17 +124,22 @@ limit, and `proxyClientMaxBodySize` in `apps/web/next.config.ts`, which must sta
 
 ## AI service
 
-Optional. Any service with the chat completions API works; the default is DeepSeek. It is asked only about
-layers and blocks whose names the rules do not know. Accepted answers are kept with the drawing, so
-detecting again does not ask about them again.
+Optional. Any service with the chat completions API works; the default is DeepSeek. It has two uses:
+
+- **Names.** It is asked about layers and blocks whose names the rules do not know. Accepted answers are kept with the
+  drawing, so detecting again does not ask about them again.
+- **Changes in words.** It turns what a person writes under "Change with AI" into suggested changes (D26).
 
 | Setting of the Worker | Default | Meaning |
 |---|---|---|
-| `AI_API_KEY` | none | Secret. Without it, no AI is used and unclear names are left to the user |
+| `AI_API_KEY` | none | Secret. Without it, no AI is used: unclear names are left to the user, and "Change with AI" is not shown |
 | `AI_BASE_URL` | `https://api.deepseek.com` | |
 | `AI_MODEL` | `deepseek-flash` | |
+| `AI_LIMIT` | 10 in 60 seconds | Rate limit binding in `wrangler.jsonc`, for each user and each Cloudflare location. Only for changes in words |
 
 Set the key with `npx wrangler secret put AI_API_KEY` in `apps/worker`, or in `.dev.vars` for local use.
+
+### Names of layers and blocks
 
 Sent: the names, how often each is used, the number of lines, arcs and texts in it, and the size of blocks
 in metres. Not sent: coordinates, texts, the file, its name, or anything about the user. The upload page
@@ -136,3 +149,11 @@ The answer is a role from a fixed list and a confidence for each name. Answers t
 that name something that was not asked, or that are below 0.6 are ignored. If the walls found with the
 answers are less than half as long as those found without, all answers are dropped. A detection never
 fails because of the AI; `ai.status` in the plan says what happened.
+
+### Changes in words
+
+Sent: the text of the person, names of rooms and materials, the heights and the roof, and for each element its kind, size,
+neighbouring rooms and place on a scale of 0 to 100. In a plan with more than 600
+elements, only those that are selected are described, and the others are counted. Not sent: coordinates, the drawing, its name, names of layers, or anything about the user. The panel says so and names the host.
+
+The Worker waits up to 50 seconds. `proxyTimeout` in `apps/web/next.config.ts` must stay above that.

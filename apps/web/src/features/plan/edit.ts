@@ -120,18 +120,26 @@ const touched = <T extends { source: ElementSource }>(element: T): T => ({
 
 type Collections = Pick<BuildingModel, "walls" | "openings" | "columns" | "stairs" | "furniture" | "rooms">;
 
+/** One element, or several that are changed in one pass. */
+type Ids = string | ReadonlySet<string>;
+
 function patch<K extends keyof Collections>(
   model: BuildingModel,
   key: K,
-  ids: ReadonlySet<string>,
-  change: Partial<Collections[K][number]>,
+  ids: Ids,
+  /** The same for all, or worked out for each. Null leaves an element as it is. */
+  change: Partial<Collections[K][number]> | ((element: Collections[K][number]) => Partial<Collections[K][number]> | null),
 ): BuildingModel {
   const list = model[key] as Collections[K][number][];
-  if (!list.some(({ id }) => ids.has(id))) return model;
-  return {
-    ...model,
-    [key]: list.map((item) => (ids.has(item.id) ? touched({ ...item, ...change }) : item)),
-  };
+  const among = typeof ids === "string" ? new Set([ids]) : ids;
+  let changed = false;
+  const next = list.map((item) => {
+    const values = among.has(item.id) ? (typeof change === "function" ? change(item) : change) : null;
+    if (!values) return item;
+    changed = true;
+    return touched({ ...item, ...values });
+  });
+  return changed ? { ...model, [key]: next } : model;
 }
 
 export const updateWalls = (
@@ -152,17 +160,23 @@ export const updateOpenings = (
     ...(change.position !== undefined && { position: Math.max(0, change.position) }),
   });
 
-export const updateColumn = (model: BuildingModel, id: string, change: Partial<Pick<Column, "shape" | "height">>) =>
-  patch(model, "columns", new Set([id]), change);
+/** Puts openings elsewhere in their walls, each at its own place. */
+export const placeOpenings = (
+  model: BuildingModel,
+  places: ReadonlyMap<string, Pick<Opening, "position" | "width">>,
+): BuildingModel => patch(model, "openings", new Set(places.keys()), ({ id }) => places.get(id)!);
 
-export const updateStair = (model: BuildingModel, id: string, change: Partial<Pick<Stair, "up" | "height">>) =>
-  patch(model, "stairs", new Set([id]), change);
+export const updateColumn = (model: BuildingModel, ids: Ids, change: Partial<Pick<Column, "shape" | "height">>) =>
+  patch(model, "columns", ids, change);
+
+export const updateStair = (model: BuildingModel, ids: Ids, change: Partial<Pick<Stair, "up" | "height">>) =>
+  patch(model, "stairs", ids, change);
 
 /** Steps up in one flight, counted as lines across it. */
 export function setSteps(model: BuildingModel, id: string, flight: number, risers: number): BuildingModel {
   const flights = findStair(model, id)?.flights;
   if (!flights?.[flight]) return model;
-  return patch(model, "stairs", new Set([id]), {
+  return patch(model, "stairs", id, {
     flights: flights.map((item, index) => (index === flight ? { ...item, risers } : item)),
   });
 }
@@ -170,7 +184,7 @@ export function setSteps(model: BuildingModel, id: string, flight: number, riser
 const reshapeStair = (model: BuildingModel, id: string, shape: (stair: Stair) => Partial<Stair> | null) => {
   const stair = findStair(model, id);
   const change = stair && shape(stair);
-  return change ? patch(model, "stairs", new Set([id]), change) : model;
+  return change ? patch(model, "stairs", id, change) : model;
 };
 
 /** Another form in the same place. Its lines are no longer those of the drawing. */
@@ -191,19 +205,13 @@ export const updateFurniture = (
   change: Partial<Pick<Furniture, "kind" | "front" | "height">>,
 ) => patch(model, "furniture", ids, change);
 
-const reshapeFurniture = (model: BuildingModel, id: string, shape: (piece: Furniture) => Partial<Furniture> | null) => {
-  const found = elementsOf(model).get(id);
-  const change = found?.kind === "furniture" && shape(found.element);
-  return change ? patch(model, "furniture", new Set([id]), change) : model;
-};
+export const resizeFurniture = (model: BuildingModel, ids: Ids, size: Partial<FurnitureSize>) =>
+  patch(model, "furniture", ids, (piece) => resizedPiece(piece, size));
 
-export const resizeFurniture = (model: BuildingModel, id: string, size: Partial<FurnitureSize>) =>
-  reshapeFurniture(model, id, (piece) => resizedPiece(piece, size));
+export const turnFurniture = (model: BuildingModel, ids: Ids) => patch(model, "furniture", ids, turnedPiece);
 
-export const turnFurniture = (model: BuildingModel, id: string) => reshapeFurniture(model, id, turnedPiece);
-
-export const updateRoom = (model: BuildingModel, id: string, change: Partial<Pick<Room, "name" | "anchor">>) =>
-  patch(model, "rooms", new Set([id]), change);
+export const updateRoom = (model: BuildingModel, ids: Ids, change: Partial<Pick<Room, "name" | "anchor">>) =>
+  patch(model, "rooms", ids, change);
 
 export const setHeights = (model: BuildingModel, change: Partial<Heights>): BuildingModel => ({
   ...model,
@@ -493,21 +501,12 @@ export function setWallLength(model: BuildingModel, id: string, length: number, 
   return offsetWalls(model, straightRun(model, across), beside(across, target));
 }
 
-/** Moves a column, a stair, a piece of furniture or the name of a room. */
-export function moveElement(model: BuildingModel, id: string, by: Point): BuildingModel {
-  const found = elementsOf(model).get(id);
-  switch (found?.kind) {
-    case "column":
-      return updateColumn(model, id, { shape: shiftedShape(found.element.shape, by) });
-    case "furniture":
-      return patch(model, "furniture", new Set([id]), { shape: shiftedShape(found.element.shape, by) });
-    case "stair":
-      return patch(model, "stairs", new Set([id]), shifted(found.element, by));
-    case "room":
-      return updateRoom(model, id, { anchor: add(found.element.anchor, by) });
-    default:
-      return model;
-  }
+/** Moves columns, stairs, furniture and the names of rooms. Walls and openings stay where they are. */
+export function moveElement(model: BuildingModel, ids: Ids, by: Point): BuildingModel {
+  const moved = patch(model, "columns", ids, ({ shape }) => ({ shape: shiftedShape(shape, by) }));
+  const placed = patch(moved, "furniture", ids, ({ shape }) => ({ shape: shiftedShape(shape, by) }));
+  const climbed = patch(placed, "stairs", ids, (stair) => shifted(stair, by));
+  return patch(climbed, "rooms", ids, ({ anchor }) => ({ anchor: add(anchor, by) }));
 }
 
 // --- New elements ----------------------------------------------------------------------------------

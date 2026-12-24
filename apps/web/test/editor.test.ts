@@ -132,3 +132,94 @@ describe("history", () => {
     });
   });
 });
+
+describe("a suggestion", () => {
+  it("is shown, but neither saved nor mixed with other changes until it is accepted", async () => {
+    const before = editor.getState().model;
+    editor.apply(thicker(300));
+    editor.select("east");
+    editor.setTool("wall");
+    editor.suggest(thicker(400), ["south"]);
+    expect(editor.getState()).toMatchObject({ suggested: true, tool: "select" });
+    expect(editor.getState().model.walls[0]!.thickness).toBe(400);
+    expect(editor.plan.walls[0]!.thickness).toBe(300);
+
+    // Nothing else changes the plan in the meantime.
+    editor.apply(thicker(1));
+    editor.preview(thicker(2));
+    editor.endPreview(true);
+    editor.undo();
+    editor.redo();
+    editor.setTool("door");
+    expect(editor.insert((model) => addWall(model, { start: [1000, 1000], end: [2000, 1000] }, 100))).toBeNull();
+    expect(editor.getState()).toMatchObject({ suggested: true, tool: "select" });
+    expect(editor.getState().model.walls.map(({ thickness }) => thickness)[0]).toBe(400);
+    await vi.runAllTimersAsync();
+    expect(send.mock.calls.map(([, model]) => model.walls[0]!.thickness)).toEqual([300]);
+
+    // Another version of it takes its place, and starts from the plan again.
+    editor.suggest((model) => updateWalls(model, new Set(["east"]), { thickness: 111 }), ["east"]);
+    expect(editor.getState().model.walls.map(({ thickness }) => thickness).slice(0, 2)).toEqual([300, 111]);
+    editor.endSuggestion(true);
+    expect(editor.getState()).toMatchObject({ suggested: false, canUndo: true });
+    await vi.runAllTimersAsync();
+    expect(send.mock.lastCall![1].walls[1]!.thickness).toBe(111);
+    editor.undo();
+    expect(editor.getState().model.walls.map(({ thickness }) => thickness).slice(0, 2)).toEqual([300, 200]);
+    editor.undo();
+    expect(editor.getState().model).toBe(before);
+  });
+
+  it("can be taken back, with the selection from before", async () => {
+    const before = editor.getState().model;
+    editor.select("east");
+    editor.suggest((model) => remove(model, new Set(["south"])), ["south"]);
+    editor.suggest(thicker(400), ["south", "west"]);
+    editor.endSuggestion(false);
+    editor.endSuggestion(true);
+    expect(editor.getState()).toMatchObject({ suggested: false, canUndo: false });
+    expect(editor.getState().model).toBe(before);
+    expect([...editor.getState().selection]).toEqual(["east"]);
+    await vi.runAllTimersAsync();
+    expect(send).not.toHaveBeenCalled();
+  });
+
+  it("does not keep elements selected that it deleted", () => {
+    editor.suggest((model) => remove(model, new Set(["south"])), ["south", "east"]);
+    expect([...editor.getState().selection]).toEqual(["south", "east"]);
+    editor.endSuggestion(true);
+    expect([...editor.getState().selection]).toEqual(["east"]);
+  });
+});
+
+describe("waiting until everything is saved", () => {
+  it("does not wait for the pause after a change", async () => {
+    expect(await editor.settle()).toBe(true);
+    editor.apply(thicker(300));
+    const settled = editor.settle();
+    await vi.advanceTimersByTimeAsync(1);
+    expect(await settled).toBe(true);
+    expect(editor.getState().revision).toBe(2);
+  });
+
+  it("includes changes from during a save", async () => {
+    editor.apply(thicker(300));
+    send.mockImplementationOnce(async (revision) => {
+      editor.apply(thicker(500));
+      return answer(revision + 1);
+    });
+    const settled = editor.settle();
+    await vi.advanceTimersByTimeAsync(1);
+    expect(await settled).toBe(true);
+    expect(editor.getState()).toMatchObject({ revision: 3 });
+    expect(editor.unsaved).toBe(false);
+  });
+
+  it("says when it did not work", async () => {
+    send.mockRejectedValueOnce(new ApiRequestError("network_error", "No connection."));
+    editor.apply(thicker(300));
+    const settled = editor.settle();
+    await vi.advanceTimersByTimeAsync(1);
+    expect(await settled).toBe(false);
+  });
+});

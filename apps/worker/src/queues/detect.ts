@@ -1,7 +1,8 @@
 import type { AiReport, DetectionResult, RoleQuestion, Roles } from "@planform/shared";
 import type { Env } from "../env";
 import { logError } from "../errors";
-import { aiHost, askRoles } from "../services/ai";
+import { aiHost } from "../services/ai";
+import { askRoles } from "../services/ai-roles";
 import { type ClaimedJob, addEvent } from "../services/jobs";
 import { storeDetection } from "../services/models";
 import { ProcessorFailure, detectElements } from "../services/processor";

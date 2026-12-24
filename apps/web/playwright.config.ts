@@ -2,9 +2,10 @@ import { defineConfig, devices } from "@playwright/test";
 
 /**
  * Runs all three services for real: CAD processor, Worker (local D1, R2 and queue) and a production build
- * of the web app. They use their own ports, database and secret, so a running `pnpm dev` is not affected.
+ * of the web app. Only the AI is a stand-in, see e2e/ai-server.mjs. They use their own ports, database and
+ * secret, so a running `pnpm dev` is not affected.
  */
-const PORTS = { cad: 8001, api: 8788, web: 3100 };
+const PORTS = { cad: 8001, ai: 8002, api: 8788, web: 3100 };
 const SECRET = "end-to-end-test-secret-not-for-production";
 const url = (port: number) => `http://localhost:${port}`;
 
@@ -30,6 +31,7 @@ export default defineConfig({
       env: { CAD_PROCESSOR_SECRET: SECRET },
       url: `${url(PORTS.cad)}/healthz`,
     },
+    { name: "ai", command: `node e2e/ai-server.mjs ${PORTS.ai}`, url: url(PORTS.ai) },
     {
       name: "api",
       command: [
@@ -39,6 +41,8 @@ export default defineConfig({
           `--var CAD_PROCESSOR_URL:${url(PORTS.cad)}`,
           `--var CAD_PROCESSOR_SECRET:${SECRET}`,
           `--var APP_ORIGINS:${url(PORTS.web)}`,
+          `--var AI_BASE_URL:${url(PORTS.ai)}`,
+          "--var AI_API_KEY:stand-in-key",
         ].join(" "),
       ].join(" && "),
       cwd: "../worker",

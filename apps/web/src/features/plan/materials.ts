@@ -2,23 +2,12 @@
 import {
   type BuildingModel,
   type FinishKind,
+  MATERIAL_PRESETS,
   MODEL_LIMITS,
   type Material,
   type Resolution,
   type Wall,
 } from "@planform/shared";
-
-/** To start from. A material can be renamed and get another colour. */
-export const PRESETS: readonly Omit<Material, "id">[] = [
-  { name: "Brick", color: "#a5563f" },
-  { name: "Concrete", color: "#a3a39e" },
-  { name: "Plaster", color: "#ece8df" },
-  { name: "Stone", color: "#b5a88e" },
-  { name: "Tiles", color: "#c7bcab" },
-  { name: "Timber", color: "#b98a57" },
-  { name: "Steel", color: "#8a929a" },
-  { name: "Marble", color: "#dcdad5" },
-];
 
 /** What the choice of a material can stand for, besides the ID of one. */
 export const AS_KIND = "";
@@ -28,13 +17,13 @@ export const isFull = ({ materials }: BuildingModel) => materials.length >= MODE
 
 export const presetsLeft = ({ materials }: BuildingModel) => {
   const taken = new Set(materials.map(({ name }) => name.toLowerCase()));
-  return PRESETS.filter(({ name }) => !taken.has(name.toLowerCase()));
+  return MATERIAL_PRESETS.filter(({ name }) => !taken.has(name.toLowerCase()));
 };
 
 export const presetValue = ({ name }: Omit<Material, "id">) => `${PRESET}${name}`;
 
 export const presetOf = (value: string) =>
-  value.startsWith(PRESET) ? (PRESETS.find((preset) => presetValue(preset) === value) ?? null) : null;
+  value.startsWith(PRESET) ? (MATERIAL_PRESETS.find((preset) => presetValue(preset) === value) ?? null) : null;
 
 export const findMaterial = ({ materials }: BuildingModel, id: string | null) =>
   materials.find((material) => material.id === id) ?? null;

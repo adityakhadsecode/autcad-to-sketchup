@@ -16,6 +16,10 @@
     "ENVIRONMENT": "development"
   },
   // Secrets (wrangler secret put): CAD_PROCESSOR_SECRET, and optionally AI_API_KEY
+  // Requests to the AI cost money. For each user and each Cloudflare location.
+  "ratelimits": [
+    { "name": "AI_LIMIT", "namespace_id": "1001", "simple": { "limit": 10, "period": 60 } }
+  ],
   "d1_databases": [
     {
       "binding": "DB",

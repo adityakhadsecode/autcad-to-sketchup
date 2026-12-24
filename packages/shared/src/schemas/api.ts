@@ -18,6 +18,8 @@ export const errorCodeSchema = z.enum([
   "not_found",
   "conflict",
   "limit_reached",
+  "too_many_requests",
+  "ai_unavailable",
   "internal_error",
   // Upload problems
   "length_required",
@@ -178,7 +180,7 @@ export type SavedModel = z.infer<typeof savedModelSchema>;
 export const configSchema = z.object({
   max_upload_bytes: z.int().positive(),
   accepted_extensions: z.array(z.string()),
-  /** Host that names of unknown layers and blocks are sent to, or null when no AI is set up. */
+  /** Host of the AI service, or null when none is set up. What is sent there is in docs/api.md. */
   ai_host: z.string().nullable(),
 });
 export type Config = z.infer<typeof configSchema>;

@@ -54,18 +54,26 @@ export async function readModel(
   throw notFound("The building model");
 }
 
+type SavedPlan = Pick<ModelDocument, "revision" | "model" | "resolution">;
+
 /** The model and its revision, for a job. */
-export async function readBuildingModel(
-  env: Env,
-  drawingId: string,
-): Promise<{ revision: number; model: BuildingModel } | null> {
+export async function readBuildingModel(env: Env, drawingId: string): Promise<SavedPlan | null> {
   for (let attempt = 0; attempt < 2; attempt++) {
     const row = await findModel(env, drawingId);
     if (!row) break;
     const file = await readFile(env, row.model_key, modelFileSchema);
-    if (file) return { revision: row.revision, model: file.model };
+    if (file) return { revision: row.revision, ...file };
   }
   return null;
+}
+
+/** The plan as the user sees it. A conflict when it has changed since. */
+export async function readPlan(env: Env, userId: string, projectId: string, revision: number): Promise<SavedPlan> {
+  const drawing = await currentDrawing(env, userId, projectId);
+  const plan = await readBuildingModel(env, drawing.id);
+  if (!plan) throw notFound("The building model");
+  if (plan.revision !== revision) throw new ApiError("conflict", CONFLICT);
+  return plan;
 }
 
 /** Stores a model edited by the user. The resolution always comes from the processor, never from outside. */

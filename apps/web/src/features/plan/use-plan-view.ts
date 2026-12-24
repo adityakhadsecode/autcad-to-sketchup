@@ -79,7 +79,8 @@ export function handlePlanKey(event: KeyboardEvent, editor: PlanEditor, overlay:
   }
   if (event.altKey) return false;
   if (event.key === "Escape") {
-    if (overlay?.cancel()) editor.select(null);
+    if (state.suggested) editor.endSuggestion(false);
+    else if (overlay?.cancel()) editor.select(null);
     else if (state.tool !== "select") editor.setTool("select");
     else editor.select(null);
     return true;

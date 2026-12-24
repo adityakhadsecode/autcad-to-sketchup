@@ -5,6 +5,7 @@ import { distance, distanceToSegment, insideLoops } from "@/features/drawing/geo
 import type { CanvasOverlay, Frame, Pointer } from "@/features/drawing/renderer";
 import { formatArea, formatNumber } from "@/lib/format";
 import {
+  type ModelElement,
   type Side,
   addColumn,
   addFurniture,
@@ -57,6 +58,7 @@ export const PLAN_COLORS = {
 const ACCENT = "#5fb0ea";
 const WARN = "#f0b03f";
 const MUTED = "#a3adb5";
+const REMOVED = "#ee7d72";
 const FONT = '"IBM Plex Sans Condensed", sans-serif';
 
 const SNAP_PIXELS = 10;
@@ -325,8 +327,8 @@ export class PlanOverlay implements CanvasOverlay {
 
   /** What dragging from here would move. Only selected elements move, so that nothing does by accident. */
   private grabAt(pointer: Pointer): Drag | null {
-    const { model, selection } = this.state;
-    if (selection.size !== 1 || pointer.shift) return null;
+    const { model, selection, suggested } = this.state;
+    if (suggested || selection.size !== 1 || pointer.shift) return null;
     const [id = ""] = selection;
     const found = elementsOf(model).get(id);
     if (!found) return null;
@@ -360,7 +362,7 @@ export class PlanOverlay implements CanvasOverlay {
   draw(frame: Frame): void {
     const { model, resolution, selection, tool } = this.state;
     if (this.layout?.model !== model || this.layout.resolution !== resolution) {
-      this.layout = buildLayout(this.state, frame.origin);
+      this.layout = buildLayout(this.state, this.editor.plan, frame.origin);
     }
     const { layout } = this;
     const { context } = frame;
@@ -423,6 +425,11 @@ export class PlanOverlay implements CanvasOverlay {
       context.lineWidth = 1.5 * pixel;
       context.setLineDash([5 * pixel, 4 * pixel]);
       context.stroke(layout.uncertain);
+      context.fillStyle = context.strokeStyle = REMOVED;
+      context.globalAlpha = 0.15;
+      context.fill(layout.removed);
+      context.globalAlpha = 1;
+      context.stroke(layout.removed);
       context.setLineDash([]);
 
       if (this.hovered && !selection.has(this.hovered)) {
@@ -556,28 +563,11 @@ export class PlanOverlay implements CanvasOverlay {
   private shapeOf(id: string, origin: Point): Path2D | null {
     const { model, resolution } = this.state;
     const found = elementsOf(model).get(id);
-    const local = (points: readonly Point[]) => points.map((point) => subtract(point, origin));
-    switch (found?.kind) {
-      case "wall":
-        return ring(local(band(found.element, found.element.thickness ?? 0)));
-      case "opening": {
-        const wall = findWall(model, found.element.wall_id);
-        return wall && ring(local(openingBand(wall, found.element, wall.thickness ?? 0)));
-      }
-      case "column":
-      case "furniture":
-        return shapePath(found.element.shape, origin);
-      case "stair":
-        return ring(local(found.element.outline));
-      case "room": {
-        const space = resolution.rooms.find(({ room_id }) => room_id === id);
-        const path = new Path2D();
-        for (const loop of space?.boundary ?? []) path.addPath(ring(local(loop)));
-        return path;
-      }
-      default:
-        return null;
-    }
+    if (found?.kind !== "room") return found ? outlineOf(found, model, origin) : null;
+    const space = resolution.rooms.find(({ room_id }) => room_id === id);
+    const path = new Path2D();
+    for (const loop of space?.boundary ?? []) path.addPath(ring(loop.map((point) => subtract(point, origin))));
+    return path;
   }
 
   private drawRoomLabels({ context, view, toScreen }: Frame): void {
@@ -614,10 +604,10 @@ export class PlanOverlay implements CanvasOverlay {
 
   /** Ends and length of the selected wall. */
   private drawHandles(frame: Frame): void {
-    const { model, selection } = this.state;
+    const { model, selection, suggested } = this.state;
     const [id = ""] = selection;
     const wall = findWall(model, id);
-    if (!wall) return;
+    if (!wall || suggested) return;
     const { context, toScreen } = frame;
     for (const [side, name] of [
       ["start", "A"],
@@ -743,9 +733,11 @@ interface Layout {
   /** Outlines of what is not certain. Walls are tinted instead, because dashes would run across their doors. */
   uncertain: Path2D;
   uncertainWalls: Path2D;
+  /** What a suggestion would delete. */
+  removed: Path2D;
 }
 
-function buildLayout({ model, resolution, resolvedModel }: EditorState, origin: Point): Layout {
+function buildLayout({ model, resolution, resolvedModel, suggested }: EditorState, plan: BuildingModel, origin: Point): Layout {
   const layout: Layout = {
     model,
     resolution,
@@ -761,6 +753,7 @@ function buildLayout({ model, resolution, resolvedModel }: EditorState, origin: 
     slopes: new Path2D(),
     uncertain: new Path2D(),
     uncertainWalls: new Path2D(),
+    removed: new Path2D(),
   };
   const local = (points: readonly Point[]) => points.map((point) => subtract(point, origin));
   const addPolygon = (path: Path2D, polygon: Polygon) => {
@@ -806,18 +799,36 @@ function buildLayout({ model, resolution, resolvedModel }: EditorState, origin: 
     }
   }
 
-  for (const item of elementsOf(model).values()) {
-    if (!isUncertain(item)) continue;
-    if (item.kind === "opening") {
-      const wall = findWall(model, item.element.wall_id);
-      if (wall) layout.uncertain.addPath(ring(local(openingBand(wall, item.element, wall.thickness ?? 0))));
-    } else if (item.kind === "column" || item.kind === "furniture") {
-      layout.uncertain.addPath(shapePath(item.element.shape, origin));
-    } else if (item.kind === "stair") {
-      layout.uncertain.addPath(ring(local(item.element.outline)));
-    }
+  const elements = elementsOf(model);
+  for (const item of elements.values()) {
+    const path = item.kind !== "wall" && isUncertain(item) && outlineOf(item, model, origin);
+    if (path) layout.uncertain.addPath(path);
+  }
+  for (const [id, item] of suggested ? elementsOf(plan) : []) {
+    const path = !elements.has(id) && outlineOf(item, plan, origin);
+    if (path) layout.removed.addPath(path);
   }
   return layout;
+}
+
+/** The outline of an element of `model`. The plan has none for a room. */
+function outlineOf(item: ModelElement, model: BuildingModel, origin: Point): Path2D | null {
+  const local = (points: readonly Point[]) => points.map((point) => subtract(point, origin));
+  switch (item.kind) {
+    case "wall":
+      return ring(local(band(item.element, item.element.thickness ?? 0)));
+    case "opening": {
+      const wall = findWall(model, item.element.wall_id);
+      return wall ? ring(local(openingBand(wall, item.element, wall.thickness ?? 0))) : null;
+    }
+    case "stair":
+      return ring(local(item.element.outline));
+    case "column":
+    case "furniture":
+      return shapePath(item.element.shape, origin);
+    case "room":
+      return null;
+  }
 }
 
 function ring(points: readonly Point[]): Path2D {

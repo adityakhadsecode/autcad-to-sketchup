@@ -11,8 +11,10 @@ const STATUS: Partial<Record<ErrorCode, number>> = {
   unsupported_extension: 415,
   dwg_not_supported: 415,
   not_a_dxf: 415,
+  too_many_requests: 429,
   internal_error: 500,
   enqueue_failed: 503,
+  ai_unavailable: 503,
 };
 
 /** An expected failure whose message is written for the user. */

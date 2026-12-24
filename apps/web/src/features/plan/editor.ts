@@ -34,7 +34,7 @@ export type SaveStatus =
   | { state: "conflict"; message: string };
 
 export interface EditorState {
-  /** What is on screen, including a drag that has not ended. */
+  /** What is on screen, including a drag that has not ended and a suggestion. */
   model: BuildingModel;
   resolution: Resolution;
   /** The model that `resolution` was made for: the last one that was saved. */
@@ -49,6 +49,8 @@ export interface EditorState {
   canRedo: boolean;
   /** A person changed the model since it was detected. */
   edited: boolean;
+  /** `model` shows changes that nobody has agreed to. Until then, nothing else can be changed. */
+  suggested: boolean;
 }
 
 type Save = (revision: number, model: BuildingModel) => Promise<SavedModel>;
@@ -65,6 +67,8 @@ export class PlanEditor {
   private readonly listeners = new Set<() => void>();
   /** The model without an unfinished drag. */
   private committed: BuildingModel;
+  /** What was selected before a suggestion was shown. */
+  private selectionBefore: ReadonlySet<string> = NOTHING;
   private past: BuildingModel[] = [];
   private future: BuildingModel[] = [];
   private savedModel: BuildingModel;
@@ -100,6 +104,7 @@ export class PlanEditor {
       canUndo: false,
       canRedo: false,
       edited,
+      suggested: false,
     };
   }
 
@@ -119,11 +124,13 @@ export class PlanEditor {
 
   /** Makes one change that can be undone. */
   apply(change: (model: BuildingModel) => BuildingModel): void {
+    if (this.state.suggested) return;
     this.commit(change(this.committed));
   }
 
   /** Adds an element and selects it. Returns whether it could be added. */
   insert(create: (model: BuildingModel) => Added | null): string | null {
+    if (this.state.suggested) return null;
     const added = create(this.committed);
     if (!added) return null;
     this.commit(added.model, new Set([added.id]));
@@ -132,12 +139,40 @@ export class PlanEditor {
 
   /** Shows a change while the pointer is still down. */
   preview(change: (model: BuildingModel) => BuildingModel): void {
+    if (this.state.suggested) return;
     this.update({ model: change(this.committed) });
   }
 
   endPreview(keep: boolean): void {
+    if (this.state.suggested) return;
     if (keep) this.commit(this.state.model);
     else this.update({ model: this.committed });
+  }
+
+  /** The model without a drag or a suggestion. */
+  get plan(): BuildingModel {
+    return this.committed;
+  }
+
+  /**
+   * Shows what a suggestion would change and selects the elements it is about, also those that it
+   * deletes. Replaces an earlier one. The user accepts it or takes it back.
+   */
+  suggest(change: (model: BuildingModel) => BuildingModel, ids: Iterable<string>): void {
+    if (!this.state.suggested) this.selectionBefore = this.state.selection;
+    this.update({ model: change(this.committed), suggested: true, tool: "select", selection: new Set(ids) });
+  }
+
+  /** Makes the suggestion one change that can be undone, or takes it back. */
+  endSuggestion(accept: boolean): void {
+    const { model, suggested } = this.state;
+    if (!suggested) return;
+    this.update({
+      model: this.committed,
+      suggested: false,
+      ...(!accept && { selection: this.selectionBefore }),
+    });
+    if (accept) this.commit(model);
   }
 
   private commit(model: BuildingModel, selection = this.state.selection): void {
@@ -151,6 +186,7 @@ export class PlanEditor {
   }
 
   undo(): void {
+    if (this.state.suggested) return;
     const model = this.past.pop();
     if (!model) return;
     this.future.push(this.committed);
@@ -158,6 +194,7 @@ export class PlanEditor {
   }
 
   redo(): void {
+    if (this.state.suggested) return;
     const model = this.future.pop();
     if (!model) return;
     this.past.push(this.committed);
@@ -195,6 +232,7 @@ export class PlanEditor {
   }
 
   setTool(tool: Tool): void {
+    if (this.state.suggested) return;
     this.endPreview(false);
     this.update({ tool, selection: tool === "select" ? this.state.selection : NOTHING });
   }
@@ -207,6 +245,22 @@ export class PlanEditor {
 
   get unsaved(): boolean {
     return this.committed !== this.savedModel;
+  }
+
+  /** Saves now and waits until that is over. Returns whether everything is saved. */
+  async settle(): Promise<boolean> {
+    void this.saveNow();
+    await new Promise<void>((resolve) => {
+      const check = () => {
+        const { state } = this.state.save;
+        if (state === "pending" || state === "saving") return;
+        this.listeners.delete(check);
+        resolve();
+      };
+      this.listeners.add(check);
+      check();
+    });
+    return this.state.save.state === "saved";
   }
 
   private schedule(delay: number): void {

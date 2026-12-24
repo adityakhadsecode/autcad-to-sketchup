@@ -7,7 +7,7 @@
 | 3 3D generation | **Done on generated plans**, 24 December 2026. Not yet opened in SketchUp |
 | 4 3D viewer | **Done**, 24 December 2026. Materials moved to Phase 6 |
 | 5 Export | **Done except for the test in SketchUp itself**, 24 December 2026 |
-| 6 Advanced features, including DWG | **In progress.** Stairs, materials, roofs and furniture are done |
+| 6 Advanced features, including DWG | **In progress.** Stairs, materials, roofs, furniture and AI-assisted editing are done. The last one was not yet tried with a real AI |
 
 ## Phase 6: Advanced features
 
@@ -150,6 +150,43 @@ Known limits:
   pushed under a table and drawn as loose lines.
 - The forms are symbols and not products. A counter around a corner can be moved, but its size cannot be changed.
 - No wall cupboards: everything stands on the floor.
+
+### AI-assisted editing
+
+- **Changes in words**: "bedroom doors 90 cm wide", "remove the furniture", "move this 20 cm to the left". Works for walls,
+  doors, windows, columns, stairs, furniture, names of rooms, materials, heights and the roof, in the plan and in 3D.
+- **Shown first.** The plan shows the result, with what would be deleted in red, and a list says what changes, such as
+  "Width 900 → 800 mm". Each entry can be left out. Nothing is saved before it is accepted, and one undo takes it back.
+- **The AI never gives a size.** It says which elements are meant and what to do with them. Sizes can only be numbers from
+  the request, and the app works out the result with the functions for changes by hand. If a size is missing, it should
+  ask back.
+- **What cannot be done is said**: a door wider than its wall, one door over another, a wall moved along itself.
+- Only there when a key for an AI service is set. The panel says what is sent and to whom. The drawing is not.
+
+| Check | Result |
+|---|---|
+| Unit and integration tests | 1,717 pass: 1,271 processor, 118 Worker, 242 web, 86 shared |
+| Browser tests against all three services and a production build | 43 pass, four of them for this. The AI in them is a stand-in with fixed answers |
+| 1,500 random suggestions of up to four changes each | Always a correct plan, and nothing changes without being said |
+| Answers with unknown elements, written numbers, extra keys, or no JSON | Dropped entry by entry, or refused as a whole |
+| A plan moved far from the origin | The AI gets the same description, so no coordinate is in it |
+| Changing everything in a plan with 10,000 elements | Below two seconds |
+| An answer after 35 seconds | Arrives |
+
+What the tests found: moving or resizing thousands of elements at once would have stopped the page for up to 16 seconds. They
+are now changed in one pass. Only walls have a limit: in a plan with 4,000 of them, no more than 250 can be moved at once.
+
+Not verified:
+
+- **No real AI has answered yet**, because there is no key here. How often it understands a request has to be measured with
+  one. A misunderstanding is visible before it is accepted, but it costs time.
+
+Known limits:
+
+- No new elements, no percentages, and no new shape for a room. The AI is told to say so.
+- In a plan with more than 600 elements, the AI can only name whole groups, such as all doors, or what is selected.
+- In the 3D view, the list shows the changes, and the model follows after they are accepted.
+- The limit of ten requests a minute is for each session. A public site with a key needs real accounts first.
 
 ## Phase 5: Export
 

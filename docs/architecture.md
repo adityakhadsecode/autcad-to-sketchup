@@ -109,10 +109,11 @@ request in memory and cuts it off at 10 MB unless `proxyClientMaxBodySize` is ra
 Plans are flat linework with text. Canvas 2D gives exact line widths and text, and double-precision
 pan and zoom. Three.js is only used for the 3D view (D20).
 
-### D11. The AI names layers and blocks, and nothing else
+### D11. In detection, the AI names layers and blocks, and nothing else
 The rules know layer names in several languages, but not an office's own codes. That is the one question
-a language model answers better than geometry can, so it is the only one it gets: names and counts go out,
-roles from a fixed list come back. It never sees or returns a coordinate, an ID or a dimension. What the
+about a drawing that a language model answers better than geometry can, so it is the only one it gets: names
+and counts go out, roles from a fixed list come back. It never sees or returns a coordinate, an ID or a
+dimension. The other use of the AI is to understand what a person asks for in words (D26). What the
 user says about a name wins over the name itself, and the name wins over the AI. Detection works without
 a key, and a failing or nonsensical AI answer cannot fail a job. See [API](api.md#ai-service).
 
@@ -226,6 +227,30 @@ sorted out: that furniture is left out and named, so a plan never fails because 
 The 3D forms are symbols. They divide the outline and the height in fixed shares and never go beyond either. They are not
 models of real products, and people who need those can replace each component in SketchUp.
 
+### D26. The AI says which elements and what to do, never a size
+A person can say what should change, such as "bedroom doors 90 cm wide". Understanding that is a question of
+language, and everything else is not. So the work is split:
+
+1. The Worker reads the numbers from the request itself and gives them names. "1,200" can mean two things in two
+   countries, so it is refused before the AI is asked.
+2. The AI gets the request, the names of the numbers, and a description of the plan: short names for the elements,
+   their kind and size, the rooms beside them, and their place on a scale of 0 to 100. It answers with entries from a
+   fixed list of changes. A size can only be one of the named numbers: set to it, larger by it, smaller by it.
+3. The Worker checks every entry on its own. One with an unknown element, an unknown key or a written number is
+   dropped and counted. The rest is translated to real IDs and amounts.
+4. The browser works out the result with the functions that manual edits use (`suggestion.ts`), so the same limits
+   hold: a door stays in its wall, a wall takes its neighbours along. What cannot be done is said for each entry.
+5. The plan shows the result, deletions included. Nothing is saved until the person accepts all or some of it. That is
+   one step to undo, and it goes through the same checks when it is saved as any other change.
+
+So the AI can misunderstand a request, but it cannot invent a dimension, move something by a coordinate, or change a
+plan by itself. If something is unclear or a size is missing, it is told to ask back. Adding elements, percentages and
+the shape of rooms are not on the list: they would need numbers that nobody wrote.
+
+A suggestion belongs to one revision of the plan, and the answer is 409 when that is not the saved one. Each user can ask
+ten times a minute, because every question costs money. That does not stop somebody who starts new guest sessions all the
+time, so a public site with a key needs real accounts first (D8).
+
 ## Trust boundaries
 
 1. **Browser → Worker.** Session cookie, Origin check on writes, Zod-validated bodies, ownership check
@@ -234,9 +259,11 @@ models of real products, and people who need those can replace each component in
    file is kept. The object key is generated; the user's file name is only ever metadata.
 3. **Worker → processor.** Signed (D3). Error bodies are `{code, message}`, never a traceback.
 4. **CAD file → parser.** Isolated (D4).
-5. **AI → pipeline.** The key is a Worker secret. Layer names come from an uploaded file, so they could
-   try to instruct the model. The worst they can achieve is a wrong role for a layer: the answer is
-   checked against the schema and the list of names that were asked, and nothing else in it is used (D11).
+5. **AI → pipeline.** The key is a Worker secret. Names of layers and rooms come from an uploaded file, so they
+   could try to instruct the model. In detection, the worst they can achieve is a wrong role for a layer: the answer is
+   checked against the schema and the list of names that were asked, and nothing else in it is used (D11). In editing,
+   it is a suggestion that nobody asked for. It can only be one from the fixed list, and the person sees it before it
+   takes effect (D26). A question of the AI is shown as plain text.
 6. **Edited plan → storage.** Checked against the schema in the Worker, and for consistency in the
    processor. The resolution that a browser sends along would be ignored; it is always computed.
 

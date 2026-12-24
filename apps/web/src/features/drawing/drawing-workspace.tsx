@@ -1,10 +1,11 @@
 "use client";
 
-import type { DrawingIR, Issue, Project } from "@planform/shared";
+import type { BuildingModel, DrawingIR, Issue, Project } from "@planform/shared";
 import dynamic from "next/dynamic";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { Button } from "@/components/button";
 import { Icon } from "@/components/icons";
+import { AskPanel } from "@/features/plan/ask-panel";
 import { elementsOf } from "@/features/plan/edit";
 import type { EditorState, PlanEditor } from "@/features/plan/editor";
 import { ElementPanel } from "@/features/plan/element-panel";
@@ -40,7 +41,7 @@ import { ViewButtons } from "@/features/solid/view-buttons";
 import type { SolidViewer } from "@/features/solid/viewer";
 import { type View, ViewSwitch } from "@/features/workspace/view-switch";
 import { plural } from "@/lib/format";
-import { isActive } from "@/lib/queries";
+import { isActive, useConfig } from "@/lib/queries";
 import { CanvasView } from "./canvas-view";
 import { DrawingInfo } from "./drawing-info";
 import { pointsExtents } from "./geometry";
@@ -83,6 +84,7 @@ export function DrawingWorkspace({ project, ir }: { project: Project; ir: Drawin
   const [underlay, setUnderlay] = useState(true);
   const unit = project.drawing?.confirmed_unit ?? (ir.units.needs_confirmation ? null : ir.units.value);
 
+  const { data: config } = useConfig();
   const plan = usePlan(project);
   const loaded = isActive(project.job) ? undefined : plan.data;
   const view: View = loaded ? (chosenView ?? "plan") : "drawing";
@@ -184,6 +186,23 @@ export function DrawingWorkspace({ project, ir }: { project: Project; ir: Drawin
     editor?.setTool("select");
     editor?.selectAll(place.elementIds);
     renderer?.show({ min: place.point, max: place.point }, diagonal * 0.35);
+  };
+
+  const showElements = (model: BuildingModel, ids: ReadonlySet<string>) => {
+    setSheet(null);
+    if (view === "solid") {
+      viewer?.fit(ids);
+      return;
+    }
+    const elements = elementsOf(model);
+    const points = [...ids].flatMap((id) => {
+      const found = elements.get(id);
+      if (found?.kind === "wall") return [found.element.start, found.element.end];
+      const center = found && elementCenter(model, found);
+      return center ? [center] : [];
+    });
+    const extents = pointsExtents(points);
+    if (extents) renderer?.show(extents, diagonal * 0.15);
   };
 
   useEffect(() => {
@@ -363,50 +382,51 @@ export function DrawingWorkspace({ project, ir }: { project: Project; ir: Drawin
         <aside id="right" aria-label={names.right} className={`${panel("right")} border-l border-line max-lg:right-0`}>
           {editor && state ? (
             <>
-              <ElementPanel
-                key={[...state.selection].join()}
-                editor={editor}
-                state={state}
-                unit={state.model.unit}
-                onShow={() => {
-                  setSheet(null);
-                  if (view === "solid") {
-                    viewer?.fit(state.selection);
-                    return;
-                  }
-                  const elements = elementsOf(state.model);
-                  const points = [...state.selection].flatMap((id) => {
-                    const found = elements.get(id);
-                    if (found?.kind === "wall") return [found.element.start, found.element.end];
-                    const center = found && elementCenter(state.model, found);
-                    return center ? [center] : [];
-                  });
-                  const extents = pointsExtents(points);
-                  if (extents) renderer?.show(extents, diagonal * 0.15);
-                }}
-              />
-              {derivedActions && derived.kind === "slab" && (
-                <FloorPanel editor={editor} state={state} unit={state.model.unit} {...derivedActions} />
-              )}
-              {derivedActions && derived.kind === "roof" && (
-                <RoofPanel editor={editor} state={state} unit={state.model.unit} selected={derivedActions} />
-              )}
-              {view === "plan" && state.selection.size === 0 && (
-                <PlanSummary model={state.model} resolution={state.resolution} />
-              )}
-              {view === "solid" && (
-                <MaterialsPanel editor={editor} model={state.model} resolution={state.resolution} />
-              )}
-              <HeightsPanel editor={editor} state={state} unit={state.model.unit} />
-              {derived?.kind !== "roof" && <RoofPanel editor={editor} state={state} unit={state.model.unit} />}
-              {build && (view === "plan" || project.solid) && (
-                <SolidPanel
-                  project={project}
-                  build={build}
-                  others={view === "solid" ? null : { open: () => changeView("solid"), export: () => setExporting(true) }}
+              {config?.ai_host && (
+                <AskPanel
+                  key={project.job?.id}
+                  editor={editor}
+                  open={state.suggested}
+                  projectId={project.id}
+                  host={config.ai_host}
+                  in3d={view === "solid"}
+                  onShow={() => showElements(editor.plan, editor.getState().selection)}
                 />
               )}
-              {view === "plan" && <UnitPanel project={project} units={ir.units} edited={state.edited} />}
+              {/* While the user decides about a suggestion, nothing else can be changed. */}
+              {!state.suggested && (
+                <>
+                  <ElementPanel
+                    key={[...state.selection].join()}
+                    editor={editor}
+                    state={state}
+                    unit={state.model.unit}
+                    onShow={() => showElements(state.model, state.selection)}
+                  />
+                  {derivedActions && derived.kind === "slab" && (
+                    <FloorPanel editor={editor} state={state} unit={state.model.unit} {...derivedActions} />
+                  )}
+                  {derivedActions && derived.kind === "roof" && (
+                    <RoofPanel editor={editor} state={state} unit={state.model.unit} selected={derivedActions} />
+                  )}
+                  {view === "plan" && state.selection.size === 0 && (
+                    <PlanSummary model={state.model} resolution={state.resolution} />
+                  )}
+                  {view === "solid" && (
+                    <MaterialsPanel editor={editor} model={state.model} resolution={state.resolution} />
+                  )}
+                  <HeightsPanel editor={editor} state={state} unit={state.model.unit} />
+                  {derived?.kind !== "roof" && <RoofPanel editor={editor} state={state} unit={state.model.unit} />}
+                  {build && (view === "plan" || project.solid) && (
+                    <SolidPanel
+                      project={project}
+                      build={build}
+                      others={view === "solid" ? null : { open: () => changeView("solid"), export: () => setExporting(true) }}
+                    />
+                  )}
+                  {view === "plan" && <UnitPanel project={project} units={ir.units} edited={state.edited} />}
+                </>
+              )}
             </>
           ) : (
             <>

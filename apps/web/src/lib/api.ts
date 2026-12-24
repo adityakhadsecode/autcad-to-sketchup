@@ -10,6 +10,8 @@ import {
   type ProjectListItem,
   type Roles,
   type SavedModel,
+  type SuggestEdits,
+  type Suggestion,
   type Unit,
   apiErrorSchema,
   configSchema,
@@ -18,6 +20,7 @@ import {
   projectListSchema,
   projectSchema,
   savedModelSchema,
+  suggestionSchema,
 } from "@planform/shared";
 import type { z } from "zod";
 
@@ -143,6 +146,10 @@ export const api = {
 
   saveModel: (id: string, revision: number, model: BuildingModel): Promise<SavedModel> =>
     requestJson(`/projects/${id}/model`, savedModelSchema, json("PUT", { revision, model })),
+
+  /** What the AI would change. Nothing is changed by asking. */
+  suggestEdits: (id: string, request: SuggestEdits, signal?: AbortSignal): Promise<Suggestion> =>
+    requestJson(`/projects/${id}/suggestions`, suggestionSchema, { ...json("POST", request), signal }),
 
   buildSolid: (id: string): Promise<Project> =>
     requestJson(`/projects/${id}/solid`, projectSchema, { method: "POST" }),

@@ -26,6 +26,8 @@ const nextConfig: NextConfig = {
     // Also applies to rewrites (as of 16.5), where a longer body is cut off and the upload never finishes.
     // Must stay above MAX_UPLOAD_BYTES of the Worker, which enforces the real limit.
     proxyClientMaxBodySize: "64mb",
+    // In milliseconds. The default of 30 s would cut off an answer of the AI, for which the Worker waits up to 50 s.
+    proxyTimeout: 60_000,
   },
   rewrites: async () => [{ source: "/api/:path*", destination: `${apiOrigin}/api/:path*` }],
   headers: async () => [{ source: "/:path*", headers: securityHeaders }],

@@ -1,5 +1,5 @@
 import type { BuildingModel, Material } from "@planform/shared";
-import { MODEL_LIMITS, buildingModelSchema } from "@planform/shared";
+import { MATERIAL_PRESETS, MODEL_LIMITS, buildingModelSchema } from "@planform/shared";
 import { describe, expect, it } from "vitest";
 import {
   addMaterial,
@@ -13,7 +13,6 @@ import {
 import { rectangle } from "@/features/plan/lines";
 import {
   AS_KIND,
-  PRESETS,
   finishKinds,
   freeName,
   isFull,
@@ -62,13 +61,13 @@ describe("the materials of a plan", () => {
     let plan = house();
     while (!isFull(plan)) plan = addMaterial(plan, { name: "Paint", color: "#ffffff" })!.model;
     expect(plan.materials).toHaveLength(MODEL_LIMITS.materials);
-    expect(addMaterial(plan, PRESETS[0]!)).toBeNull();
-    expect(chooseMaterial(plan, presetValue(PRESETS[0]!), (model, id) => setFinish(model, "slab", id))).toBe(plan);
+    expect(addMaterial(plan, MATERIAL_PRESETS[0]!)).toBeNull();
+    expect(chooseMaterial(plan, presetValue(MATERIAL_PRESETS[0]!), (model, id) => setFinish(model, "slab", id))).toBe(plan);
     valid(plan);
   });
 
   it("have common ones to start from, which are offered once", () => {
-    for (const preset of PRESETS) {
+    for (const preset of MATERIAL_PRESETS) {
       expect(presetOf(presetValue(preset))).toBe(preset);
       valid(addMaterial(house(), preset)!.model);
     }
@@ -100,9 +99,9 @@ describe("the material of an element", () => {
   it("is added to the plan when a common one is picked", () => {
     const pick = (plan: BuildingModel, choice: string) =>
       chooseMaterial(plan, choice, (model, id) => assignMaterial(model, only("west"), id));
-    const first = pick(house(), presetValue(PRESETS[5]!));
+    const first = pick(house(), presetValue(MATERIAL_PRESETS[5]!));
     const [timber] = first.materials as [Material];
-    expect(timber).toMatchObject(PRESETS[5]!);
+    expect(timber).toMatchObject(MATERIAL_PRESETS[5]!);
     expect(own(first).west).toBe(timber.id);
     valid(first);
     expect(own(pick(first, AS_KIND)).west).toBeNull();

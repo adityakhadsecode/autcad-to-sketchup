@@ -5,7 +5,7 @@ code builds the geometry.
 
 **Status: Phase 6 of 6 in progress.** You can upload a DXF, see it as an accurate 2D drawing and confirm its unit.
 Walls, doors, windows, columns, stairs, furniture and rooms are then found in it, and you can correct them by
-hand. Once you have entered the heights, a 3D model is built, with a roof if you choose one. You can look at it
+hand, or say in words what should change. Once you have entered the heights, a 3D model is built, with a roof if you choose one. You can look at it
 and change it in the browser, and download it as a DAE file for SketchUp, or as GLB or OBJ for other programs.
 The files were checked with several readers, but [not yet in SketchUp itself](docs/sketchup-test.md). See
 [docs/progress.md](docs/progress.md). "Planform", the name in the interface, is a placeholder.
@@ -31,15 +31,16 @@ clean plan, `house.dxf` has a stair, and `messy.dxf` has no unit and one of each
 `pnpm dev` starts the web app (3000), the Worker with a local database, storage and queue (8787), and
 the CAD processor (8000).
 
-Everything works without an AI service. To have unclear layer names explained, add the key of a DeepSeek
-account as `AI_API_KEY` to `apps/worker/.dev.vars`; see [AI service](docs/api.md#ai-service).
+An AI service is optional. It explains unclear layer names, and turns requests such as "bedroom doors 90 cm wide" into
+changes that you can accept or discard. To turn it on, add the key of a DeepSeek account as `AI_API_KEY` to
+`apps/worker/.dev.vars`; see [AI service](docs/api.md#ai-service).
 
 ## Test it
 
 | Command | Runs |
 |---|---|
 | `pnpm test` | Unit and integration tests of all four packages |
-| `pnpm test:e2e` | Browser tests against all three services and a production build of the web app. Uses its own ports and data. Needs Chromium once: `pnpm --filter @planform/web exec playwright install chromium` |
+| `pnpm test:e2e` | Browser tests against all three services, a production build of the web app and a stand-in for the AI. Uses its own ports and data. Needs Chromium once: `pnpm --filter @planform/web exec playwright install chromium` |
 | `pnpm typecheck` | TypeScript, strict |
 | `pnpm lint` | ESLint and Ruff |
 | `pnpm schemas:generate` | Regenerates the JSON Schemas after a change in `packages/shared` |
