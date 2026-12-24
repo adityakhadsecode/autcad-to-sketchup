@@ -220,6 +220,21 @@
               }
             ]
           },
+          "roof_side": {
+            "default": null,
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "slope",
+                  "gable"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "material": {
             "default": null,
             "anyOf": [
@@ -282,6 +297,7 @@
           "thickness",
           "height",
           "classification",
+          "roof_side",
           "material",
           "source"
         ],
@@ -927,6 +943,81 @@
         "additionalProperties": false
       }
     },
+    "roof": {
+      "default": null,
+      "anyOf": [
+        {
+          "type": "object",
+          "properties": {
+            "form": {
+              "type": "string",
+              "enum": [
+                "flat",
+                "shed",
+                "gable",
+                "hip"
+              ]
+            },
+            "pitch": {
+              "default": null,
+              "anyOf": [
+                {
+                  "type": "number",
+                  "minimum": 1,
+                  "maximum": 80
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "overhang": {
+              "default": 0,
+              "type": "number",
+              "minimum": 0,
+              "maximum": 1000000000000
+            },
+            "thickness": {
+              "default": null,
+              "anyOf": [
+                {
+                  "type": "number",
+                  "exclusiveMinimum": 0,
+                  "maximum": 1000000000000
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "direction": {
+              "default": null,
+              "anyOf": [
+                {
+                  "type": "number",
+                  "minimum": 0,
+                  "exclusiveMaximum": 360
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            }
+          },
+          "required": [
+            "form",
+            "pitch",
+            "overhang",
+            "thickness",
+            "direction"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
     "materials": {
       "default": [],
       "maxItems": 100,
@@ -964,7 +1055,8 @@
         "wall": null,
         "column": null,
         "slab": null,
-        "stair": null
+        "stair": null,
+        "roof": null
       },
       "type": "object",
       "properties": {
@@ -1045,6 +1137,19 @@
               "type": "null"
             }
           ]
+        },
+        "roof": {
+          "default": null,
+          "anyOf": [
+            {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 64
+            },
+            {
+              "type": "null"
+            }
+          ]
         }
       },
       "required": [
@@ -1053,7 +1158,8 @@
         "wall",
         "column",
         "slab",
-        "stair"
+        "stair",
+        "roof"
       ],
       "additionalProperties": false
     }
@@ -1067,6 +1173,7 @@
     "columns",
     "stairs",
     "rooms",
+    "roof",
     "materials",
     "finishes"
   ],

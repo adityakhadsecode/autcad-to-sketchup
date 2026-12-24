@@ -14,7 +14,7 @@ const issue = (severity: ModelIssue["severity"]): ModelIssue => ({
 const saved: SaveStatus = { state: "saved" };
 const state = (change: Partial<Resolution> = {}, save: SaveStatus = saved, plan = house()) => ({
   model: plan,
-  resolution: { walls: [], rooms: [], issues: [], missing: [], ...change },
+  resolution: { walls: [], rooms: [], roofs: [], issues: [], missing: [], ...change },
   save,
 });
 const missing: Resolution["missing"] = [{ height: "wall", element_ids: ["south"] }];

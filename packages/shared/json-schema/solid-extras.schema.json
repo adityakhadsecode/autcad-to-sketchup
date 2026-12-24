@@ -10,7 +10,8 @@
         "wall",
         "column",
         "slab",
-        "stair"
+        "stair",
+        "roof"
       ]
     },
     "id": {

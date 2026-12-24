@@ -181,8 +181,11 @@ def from_truth(job: tuple[int, str]) -> tuple[str, dict]:
     return "true plan", check(true_model(plan, heights), Truth(plan, heights), seed, file)
 
 
-def from_drawing(job: tuple[str, int, str]) -> tuple[str, dict]:
-    name, seed, file = job
+def read_drawing(name: str, seed: int):
+    """The model that is found in a drawing of this plan, with all heights, and where things are.
+
+    Two functions lead from the plan in metres to the drawing, and from the model to the plan.
+    """
     style = STYLES[name]
     plan = random_plan(seed, LANGUAGE.get(style.layers, "en"))
     heights = random_heights(seed)
@@ -210,10 +213,21 @@ def from_drawing(job: tuple[str, int, str]) -> tuple[str, dict]:
         for wall in found.walls
     ]
     ready = found.model_copy(update={"heights": m.Heights(**given), "walls": walls})
+
+    def place(points: np.ndarray) -> np.ndarray:
+        return points @ matrix.T + shift
+
+    def back(points: np.ndarray) -> np.ndarray:
+        return (points * scale - shift * 1000.0) @ matrix
+
+    return ready, plan, heights, place, back
+
+
+def from_drawing(job: tuple[str, int, str]) -> tuple[str, dict]:
+    name, seed, file = job
+    ready, plan, heights, place, _ = read_drawing(name, seed)
     try:
-        return name, check(
-            ready, Truth(plan, heights), seed, file, lambda points: points @ matrix.T + shift
-        )
+        return name, check(ready, Truth(plan, heights), seed, file, place)
     except Exception as error:
         return name, {"failed": f"#{seed}: {error}"}
 

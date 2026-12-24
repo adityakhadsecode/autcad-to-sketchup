@@ -2,7 +2,7 @@
 
 import type { Unit } from "@planform/shared";
 import { type ComponentProps, useId, useRef, useState } from "react";
-import { lengthInput, parseLength } from "@/lib/format";
+import { lengthInput, parseLength, parseSlope } from "@/lib/format";
 
 const CONTROL =
   "h-8 w-full min-w-0 rounded-sm border bg-canvas px-2 text-sm tabular-nums placeholder:text-faint disabled:opacity-60";
@@ -103,8 +103,7 @@ function problemWith(text: string, unit: Unit, optional: boolean, allowZero: boo
   return value > 0 || allowZero ? null : "Enter a length above 0.";
 }
 
-/** A whole number that can be unknown, but not made unknown again. */
-export function CountField({ label, value, min, max, empty, hint, onChange }: {
+interface NumberFieldProps {
   label: string;
   value: number | null;
   min: number;
@@ -112,47 +111,82 @@ export function CountField({ label, value, min, max, empty, hint, onChange }: {
   empty: string;
   hint?: React.ReactNode;
   onChange: (value: number) => void;
+}
+
+/** A whole number that can be unknown, but not made unknown again. */
+export const CountField = (props: NumberFieldProps) => (
+  <NumberField
+    {...props}
+    read={(text) => (Number.isInteger(Number(text)) ? Number(text) : null)}
+    problem={`Enter a number from ${props.min} to ${props.max}.`}
+  />
+);
+
+/** The angle of a slope in degrees. Other ways to say it can be typed as well, for example "6:12" or "50%". */
+export const SlopeField = (props: NumberFieldProps) => (
+  <NumberField
+    {...props}
+    read={parseSlope}
+    problem={`Enter an angle from ${props.min} to ${props.max}°.`}
+    sign="°"
+  />
+);
+
+function NumberField({ label, value, min, max, empty, hint, read, problem, sign, onChange }: NumberFieldProps & {
+  read: (text: string) => number | null;
+  problem: string;
+  sign?: string;
 }) {
   const id = useId();
   const [draft, setDraft] = useState<string | null>(null);
   const dropped = useRef(false);
-  const number = Number(draft);
-  const wrong = draft?.trim() && !(Number.isInteger(number) && number >= min && number <= max);
+  const shown = value === null ? "" : String(Number(value.toFixed(3)));
+  const text = draft?.trim();
+  const number = text ? read(text) : null;
+  const wrong = Boolean(text) && (number === null || number < min || number > max);
   const commit = () => {
-    if (!draft?.trim() || wrong) return;
+    if (number === null || wrong) return;
     setDraft(null);
-    if (number !== value) onChange(number);
+    // Comparing the text keeps decimals that the field does not show.
+    if (text !== shown && number !== value) onChange(number);
   };
   return (
     <Field
       label={label}
       htmlFor={id}
-      hint={wrong ? <span role="alert" className="text-danger">{`Enter a number from ${min} to ${max}.`}</span> : hint}
+      hint={wrong ? <span role="alert" className="text-danger">{problem}</span> : hint}
     >
-      <input
-        id={id}
-        value={draft ?? value ?? ""}
-        placeholder={empty}
-        inputMode="numeric"
-        autoComplete="off"
-        aria-invalid={Boolean(wrong)}
-        onChange={(event) => setDraft(event.target.value)}
-        onFocus={(event) => event.target.select()}
-        onBlur={() => {
-          if (!dropped.current) commit();
-          dropped.current = false;
-          setDraft(null);
-        }}
-        onKeyDown={(event) => {
-          if (event.key === "Enter") commit();
-          if (event.key === "Escape") {
-            event.stopPropagation();
-            dropped.current = true;
-            event.currentTarget.blur();
-          }
-        }}
-        className={`${CONTROL} ${wrong ? "border-danger" : "border-edge"}`}
-      />
+      <span className="relative">
+        <input
+          id={id}
+          value={draft ?? shown}
+          placeholder={empty}
+          inputMode={sign ? "text" : "numeric"}
+          autoComplete="off"
+          aria-invalid={wrong}
+          onChange={(event) => setDraft(event.target.value)}
+          onFocus={(event) => event.target.select()}
+          onBlur={() => {
+            if (!dropped.current) commit();
+            dropped.current = false;
+            setDraft(null);
+          }}
+          onKeyDown={(event) => {
+            if (event.key === "Enter") commit();
+            if (event.key === "Escape") {
+              event.stopPropagation();
+              dropped.current = true;
+              event.currentTarget.blur();
+            }
+          }}
+          className={`${CONTROL} ${sign ? "pr-9" : ""} ${wrong ? "border-danger" : "border-edge"}`}
+        />
+        {sign && (
+          <span aria-hidden="true" className="pointer-events-none absolute inset-y-0 right-2 text-sm leading-8 text-faint">
+            {sign}
+          </span>
+        )}
+      </span>
     </Field>
   );
 }

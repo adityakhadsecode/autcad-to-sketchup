@@ -16,13 +16,14 @@ export const solidKindSchema = z.enum([
   "column",
   "slab",
   "stair",
+  "roof",
 ]);
 export type SolidKind = z.infer<typeof solidKindSchema>;
 
 /** What the GLB file says about each solid, in the `extras` of its node. */
 export const solidExtrasSchema = z.object({
   kind: solidKindSchema,
-  /** The element of the building model. Floors are not in the model, so they have none. */
+  /** The element of the building model. Floors and roofs follow from the walls, so they have none. */
   id: idSchema.optional(),
   /** Name of the whole, if this is only a part of it: a flight or a landing of a stair. */
   part_of: z.string().max(100).optional(),

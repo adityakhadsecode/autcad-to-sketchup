@@ -13,6 +13,9 @@ import {
   type Opening,
   type OpeningKind,
   type Point,
+  type Resolution,
+  type Roof,
+  type RoofForm,
   type Room,
   type Stair,
   type Wall,
@@ -33,6 +36,7 @@ import {
   scaled,
 } from "./lines";
 import { AS_KIND, freeName, isFull, presetOf } from "./materials";
+import { turnable } from "./roof";
 import { type StairForm, type StairSize, resized, shifted, straightIn, turned, withForm } from "./stairs";
 
 export type Side = "start" | "end";
@@ -182,6 +186,35 @@ export const setHeights = (model: BuildingModel, change: Partial<Heights>): Buil
   ...model,
   heights: { ...model.heights, ...change },
 });
+
+// --- Roof ------------------------------------------------------------------------------------------
+
+/** Puts a roof on the building, takes it away, or gives it another form. The walls follow the form again. */
+export function setRoofForm(model: BuildingModel, form: RoofForm | null): BuildingModel {
+  if (form === (model.roof?.form ?? null)) return model;
+  const walls = model.walls.some(({ roof_side }) => roof_side)
+    ? model.walls.map((wall) => ({ ...wall, roof_side: null }))
+    : model.walls;
+  // Nothing about its size is assumed.
+  const before = model.roof ?? { pitch: null, overhang: 0, thickness: null, direction: null };
+  return { ...model, walls, roof: form && { ...before, form } };
+}
+
+export const updateRoof = (model: BuildingModel, change: Partial<Omit<Roof, "form">>): BuildingModel =>
+  model.roof ? { ...model, roof: { ...model.roof, ...change } } : model;
+
+/** Chooses a slope or a gable above walls. Null: as the form of the roof has it. */
+export const setRoofSide = (model: BuildingModel, ids: ReadonlySet<string>, side: Wall["roof_side"]): BuildingModel =>
+  model.walls.some(({ id, roof_side }) => ids.has(id) && roof_side !== side)
+    ? { ...model, walls: model.walls.map((wall) => (ids.has(wall.id) ? { ...wall, roof_side: side } : wall)) }
+    : model;
+
+/** Turns the ridge of every roof with four sides by 90°. */
+export function turnRidge(model: BuildingModel, resolution: Pick<Resolution, "roofs">): BuildingModel {
+  const sides = turnable(model, resolution).flat();
+  const idsOf = (gable: boolean) => new Set(sides.filter((side) => side.gable === gable).flatMap(({ wall_ids }) => wall_ids));
+  return setRoofSide(setRoofSide(model, idsOf(true), "slope"), idsOf(false), "gable");
+}
 
 // --- Materials -------------------------------------------------------------------------------------
 
@@ -504,6 +537,7 @@ export function addWall(model: BuildingModel, line: Ends, thickness: number | nu
     thickness,
     height: null,
     classification: null,
+    roof_side: null,
     material: null,
     source: BY_USER,
   };

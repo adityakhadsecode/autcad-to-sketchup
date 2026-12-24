@@ -38,6 +38,7 @@ class Wall(Model):
     thickness: Length | None
     height: Length | None = None
     classification: Literal["external", "internal"] | None = None
+    roof_side: Literal["slope", "gable"] | None = None
     material: Id | None = None
     source: Source
 
@@ -129,6 +130,14 @@ class Heights(Model):
     stair_slab: Length | None = None
 
 
+class Roof(Model):
+    form: Literal["flat", "shed", "gable", "hip"]
+    pitch: Annotated[float, Field(ge=1, le=80)] | None = None
+    overhang: Distance = 0.0
+    thickness: Length | None = None
+    direction: Annotated[float, Field(ge=0, lt=360)] | None = None
+
+
 class Material(Model):
     id: Id
     name: str = Field(min_length=1, max_length=60)
@@ -144,6 +153,7 @@ class Finishes(Model):
     column: Id | None = None
     slab: Id | None = None
     stair: Id | None = None
+    roof: Id | None = None
 
 
 class BuildingModel(Model):
@@ -155,6 +165,7 @@ class BuildingModel(Model):
     columns: list[Column] = Field(max_length=MAX_ELEMENTS)
     stairs: list[Stair] = Field(max_length=500)
     rooms: list[Room] = Field(max_length=2000)
+    roof: Roof | None = None
     materials: list[Material] = Field(default_factory=list, max_length=100)
     finishes: Finishes = Field(default_factory=Finishes)
 
@@ -177,6 +188,9 @@ IssueCode = Literal[
     "stair_incomplete",
     "stair_steps",
     "stair_in_wall",
+    "roof_incomplete",
+    "roof_gable",
+    "roof_form",
 ]
 
 
@@ -201,6 +215,29 @@ class ResolvedRoom(Model):
     label_point: Point
 
 
+RoofLineKind = Literal["ridge", "hip", "valley"]
+
+
+class ResolvedRoofSide(Model):
+    start: Point
+    end: Point
+    wall_ids: list[str]
+    gable: bool
+    can_be_gable: bool
+
+
+class ResolvedRoofLine(Model):
+    kind: RoofLineKind
+    start: Point
+    end: Point
+
+
+class ResolvedRoof(Model):
+    outline: Polygon
+    sides: list[ResolvedRoofSide]
+    lines: list[ResolvedRoofLine]
+
+
 class MissingHeight(Model):
     height: Literal["wall", "door", "window_sill", "window_head", "opening"]
     element_ids: list[str]
@@ -209,6 +246,7 @@ class MissingHeight(Model):
 class Resolution(Model):
     walls: list[ResolvedWall]
     rooms: list[ResolvedRoom]
+    roofs: list[ResolvedRoof] = Field(default_factory=list)
     issues: list[ModelIssue]
     missing: list[MissingHeight] = Field(default_factory=list)
 

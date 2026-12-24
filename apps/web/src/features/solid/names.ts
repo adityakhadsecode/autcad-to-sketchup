@@ -7,4 +7,5 @@ export const KIND_NAMES: Record<SolidKind, string> = {
   column: "Columns",
   slab: "Floors",
   stair: "Stairs",
+  roof: "Roofs",
 };

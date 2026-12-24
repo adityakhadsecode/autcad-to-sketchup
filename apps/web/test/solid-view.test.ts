@@ -115,8 +115,11 @@ describe("reading the 3D file", () => {
       ["post", "column", "Column 1"],
       ["Floor 1", "slab", "Floor 1"],
       ["up", "stair", "Stair 1"],
+      ["Roof 1", "roof", "Roof 1"],
     ]);
-    expectBox(box, at(-150, -150, -200), at(5150, 4150, 3000));
+    // The roof goes on for 400 mm beyond the walls. Its ridge is above the middle of the house.
+    const top = 3000 + 2150 * Math.tan(Math.PI / 6) + 200 / Math.cos(Math.PI / 6);
+    expectBox(box, at(-550, -550, -200), at(5550, 4550, top));
     const edges = Object.fromEntries(parts.map((part) => [part.key, part.edges.getAttribute("position").count / 2]));
     // Without the edges between triangles: 12 of a box, 12 more around a window, 24 of a wall with a door.
     expect(edges).toMatchObject({ o0: 24, inner: 24, post: 12, "Floor 1": 12 });

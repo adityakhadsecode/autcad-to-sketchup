@@ -13,7 +13,7 @@ from app.geometry.building import build
 from app.geometry.plan import resolve
 from app.job import COMMANDS
 from app.pipeline import parse_drawing, summarize
-from app.schemas.model import DetectionOptions, Finishes, Heights, Material
+from app.schemas.model import DetectionOptions, Finishes, Heights, Material, Roof
 from tests.conftest import REPO, SAMPLES
 from tests.test_building import column, with_heights
 from tests.test_plan import house, model, opening, wall
@@ -111,6 +111,7 @@ def test_the_web_app_is_tested_with_a_current_file(tmp_path):
     plan.stairs.append(stair(flights, [[(x + a, y + b) for a, b in landing]], name="up"))
     plan.materials = [Material(id="timber", name="Timber", color="#b98a57")]
     plan.finishes = Finishes(stair="timber")
+    plan.roof = Roof(form="hip", pitch=30, overhang=400, thickness=200)
     assert list(validator("building-model.schema.json").iter_errors(dumped(plan))) == []
     building = build(plan)
     fixture = REPO / "apps" / "web" / "test" / "files" / "house.glb"
@@ -123,8 +124,24 @@ def test_the_web_app_is_tested_with_a_current_file(tmp_path):
 def test_resolution_lists_missing_heights():
     result = dumped(resolve(model(house(), [opening("w", "o0", 1500, 1200, "window")])))
     assert [item["height"] for item in result["missing"]] == ["wall", "window_sill", "window_head"]
+    assert resolution_errors(result) == []
+
+
+@pytest.mark.parametrize("form", ["flat", "shed", "gable", "hip"])
+def test_resolution_shows_the_roof(form):
+    plan = model(house())
+    plan.roof = Roof(form=form, overhang=500)
+    plan.walls[1].roof_side = "slope"
+    assert list(validator("building-model.schema.json").iter_errors(dumped(plan))) == []
+    result = dumped(resolve(plan))
+    assert len(result["roofs"]) == 1
+    assert [item["code"] for item in result["issues"]] == ["roof_incomplete"]
+    assert resolution_errors(result) == []
+
+
+def resolution_errors(result: dict) -> list[str]:
     schema = validator("detection-result.schema.json").schema["properties"]["resolution"]
-    assert list(Draft202012Validator(schema).iter_errors(result)) == []
+    return [error.message for error in Draft202012Validator(schema).iter_errors(result)]
 
 
 def dumped(model) -> dict:

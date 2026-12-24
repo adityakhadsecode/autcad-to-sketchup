@@ -1,7 +1,14 @@
 import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 import { renderSchemas } from "../scripts/render-schemas";
-import { canonicalRequest, detectSignature, entitySchema, signRequest } from "../src/index";
+import {
+  buildingModelSchema,
+  canonicalRequest,
+  detectSignature,
+  entitySchema,
+  resolutionSchema,
+  signRequest,
+} from "../src/index";
 
 const bytes = (text: string) => Uint8Array.from(text, (char) => char.charCodeAt(0));
 
@@ -52,6 +59,34 @@ describe("IR schema", () => {
 
   it("rejects non-finite coordinates", () => {
     expect(entitySchema.safeParse({ ...base, type: "line", start: [0, Number.NaN], end: [1, 1] }).success).toBe(false);
+  });
+
+  it("still reads plans that were saved before there were roofs", () => {
+    const wall = { id: "a", start: [0, 0], end: [5000, 0], thickness: 200, height: null, classification: null, material: null };
+    const source = { method: "user", confidence: 1, entity_ids: [], evidence: [] };
+    const heights = { wall: 3000, door: null, window_sill: null, window_head: null, opening: null, slab: null };
+    const saved = {
+      schema_version: "1.0.0",
+      unit: "mm",
+      heights,
+      walls: [{ ...wall, source }],
+      openings: [],
+      columns: [],
+      stairs: [],
+      rooms: [],
+      finishes: { external_wall: null, internal_wall: null, wall: null, column: null, slab: null, stair: null },
+    };
+    const plan = buildingModelSchema.parse(saved);
+    expect(plan.roof).toBeNull();
+    expect(plan.walls[0]!.roof_side).toBeNull();
+    expect(plan.finishes.roof).toBeNull();
+    expect(resolutionSchema.parse({ walls: [], rooms: [], issues: [] }).roofs).toEqual([]);
+
+    const roof = { form: "gable", pitch: 35 };
+    expect(buildingModelSchema.parse({ ...saved, roof }).roof).toEqual({ ...roof, overhang: 0, thickness: null, direction: null });
+    for (const wrong of [{ pitch: 0 }, { pitch: 90 }, { overhang: -1 }, { direction: 360 }, { form: "dome" }]) {
+      expect(buildingModelSchema.safeParse({ ...saved, roof: { ...roof, ...wrong } }).success).toBe(false);
+    }
   });
 
   it("matches the generated JSON Schema files", () => {

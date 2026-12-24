@@ -1,9 +1,13 @@
-"""A straight line with a width in plan coordinates: a wall or a flight of a stair."""
+"""Points and lines in plan coordinates, and lines with a width: a wall or a flight of a stair."""
 
 import math
+from collections import defaultdict
+from collections.abc import Sequence
 from dataclasses import dataclass, field
 
-from shapely import Polygon
+import numpy as np
+import shapely
+from shapely import Polygon, STRtree
 
 Vec = tuple[float, float]
 
@@ -14,6 +18,29 @@ def cross(a: Vec, b: Vec) -> float:
 
 def dot(a: Vec, b: Vec) -> float:
     return a[0] * b[0] + a[1] * b[1]
+
+
+def cluster(points: Sequence[Vec], tolerance: float) -> list[list[int]]:
+    """Groups points that lie within `tolerance` of each other, also through other points."""
+    if not points:
+        return []
+    geometry = shapely.points(np.array(points))
+    left, right = STRtree(geometry).query(geometry, predicate="dwithin", distance=tolerance)
+    parent = list(range(len(points)))
+
+    def find(index: int) -> int:
+        while parent[index] != index:
+            parent[index] = parent[parent[index]]
+            index = parent[index]
+        return index
+
+    for a, b in zip(left.tolist(), right.tolist(), strict=True):
+        if a < b:
+            parent[find(b)] = find(a)
+    groups: dict[int, list[int]] = defaultdict(list)
+    for index in range(len(points)):
+        groups[find(index)].append(index)
+    return list(groups.values())
 
 
 @dataclass(frozen=True)

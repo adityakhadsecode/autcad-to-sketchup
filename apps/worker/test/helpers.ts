@@ -144,6 +144,7 @@ export function buildingModel(walls = 1): BuildingModel {
       thickness: 200,
       height: null,
       classification: null,
+      roof_side: null,
       material: null,
       source,
     })),
@@ -165,12 +166,13 @@ export function buildingModel(walls = 1): BuildingModel {
     columns: [],
     stairs: [],
     rooms: [],
+    roof: null,
     materials: [],
     finishes: NO_FINISHES,
   };
 }
 
-export const RESOLUTION = { walls: [], rooms: [], issues: [], missing: [] };
+export const RESOLUTION = { walls: [], rooms: [], roofs: [], issues: [], missing: [] };
 
 export function detection(overrides: Partial<DetectionResult> = {}): DetectionResult {
   return {

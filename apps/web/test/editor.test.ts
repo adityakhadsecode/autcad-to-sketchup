@@ -5,7 +5,7 @@ import { PlanEditor } from "@/features/plan/editor";
 import { ApiRequestError } from "@/lib/api";
 import { house } from "./plan";
 
-const RESOLUTION = { walls: [], rooms: [], issues: [], missing: [] };
+const RESOLUTION = { walls: [], rooms: [], roofs: [], issues: [], missing: [] };
 const answer = (revision: number): SavedModel => ({ revision, resolution: { ...RESOLUTION } });
 
 let send: ReturnType<typeof vi.fn<(revision: number, model: BuildingModel) => Promise<SavedModel>>>;

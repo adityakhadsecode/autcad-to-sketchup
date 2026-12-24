@@ -1,11 +1,12 @@
-"""The 3D model: one closed solid for each wall, column and floor of a building model, and for each
-flight and landing of its stairs.
+"""The 3D model: one closed solid for each wall, column, floor and roof of a building model, and for
+each flight and landing of its stairs.
 
 Heights and thicknesses come from the model. Whatever is missing there is asked for, not assumed.
 """
 
 import itertools
 import logging
+import math
 from collections import defaultdict
 from collections.abc import Sequence
 from dataclasses import dataclass, field
@@ -14,6 +15,8 @@ import shapely
 from shapely import MultiPolygon, Polygon
 
 from app.errors import ProcessingError
+from app.geometry import roof as roofs
+from app.geometry.axis import cluster
 from app.geometry.diagnostics import plural
 from app.geometry.overlay import GRID_MM, difference, union
 from app.geometry.plan import (
@@ -23,16 +26,16 @@ from app.geometry.plan import (
     PlanGeometry,
     Vec,
     build_plan,
-    cluster,
     column_polygon,
     cross,
+    enclosing_outlines,
     opening_span,
     polygon_parts,
     resolve,
     wall_footprints,
     wall_height,
 )
-from app.geometry.solid import Layer, Solid, stack
+from app.geometry.solid import Layer, Slope, Solid, Surface, stack
 from app.geometry.stairs import is_known, next_floor, stair_parts
 from app.schemas import model as m
 from app.schemas.ir import MM_PER_UNIT
@@ -56,6 +59,7 @@ KIND_NAMES: dict[SolidKind, tuple[str, str]] = {
     "column": ("Column", "Columns"),
     "slab": ("Floor", "Floors"),
     "stair": ("Stair", "Stairs"),
+    "roof": ("Roof", "Roofs"),
 }
 HEIGHT_NAMES = {
     "wall": "the storey",
@@ -79,7 +83,7 @@ class Cut:
 
 @dataclass(frozen=True)
 class Element:
-    #: The element of the model. Floors are not in the model, so they have none.
+    #: The element of the model. Floors and roofs follow from the walls, so they have none.
     id: str | None
     kind: SolidKind
     name: str
@@ -152,18 +156,23 @@ def build(model: m.BuildingModel) -> Building:
     _require_complete(model, resolution)
     mm = 1.0 / MM_PER_UNIT[model.unit]
     walls, columns = _storey(model, plan, mm)
+    exposure = {item.wall_id: item.exposure for item in resolution.walls}
+    sides = [wall.classification or exposure[wall.id] for wall in model.walls]
+    whole = [layers[-1].area for layers in walls]
     cuts = _cut_openings(model, plan, walls, mm)
     slabs, notes = _slabs(model, plan)
-    exposure = {item.wall_id: item.exposure for item in resolution.walls}
+    outer = [side == "external" for side in sides]
+    on_top, without = _Roofs(model, plan, mm).build(walls, whole, outer, columns)
+    notes += without
     materials = Materials(model)
 
     planned: list[tuple[str | None, SolidKind, list[Layer], list[tuple[Cut, Polygon]]]] = []
-    for wall, layers, openings in zip(model.walls, walls, cuts, strict=True):
-        side = wall.classification or exposure[wall.id]
+    for wall, side, layers, openings in zip(model.walls, sides, walls, cuts, strict=True):
         planned.append((wall.id, f"{side}_wall" if side else "wall", layers, openings))
     for column, layers in zip(model.columns, columns, strict=True):
         planned.append((column.id, "column", layers, []))
     planned += [(None, "slab", [layer], []) for layer in slabs]
+    planned += [(None, "roof", layers, []) for layers in on_top]
 
     elements: list[Element] = []
     counters: dict[SolidKind, itertools.count] = defaultdict(lambda: itertools.count(1))
@@ -198,7 +207,9 @@ def build(model: m.BuildingModel) -> Building:
     if model.openings:
         notes.append("Doors and windows are openings, without leaves, frames or glass.")
     stairs, left_out = _stairs(model, plan, materials)
-    elements += stairs
+    # From the bottom to the top.
+    first_roof = next((i for i, item in enumerate(elements) if item.kind == "roof"), len(elements))
+    elements[first_roof:first_roof] = stairs
     notes += left_out
     return Building(model.unit, plan.origin, elements, len(model.openings), notes)
 
@@ -448,13 +459,166 @@ def _slabs(model: m.BuildingModel, plan: PlanGeometry) -> tuple[list[Layer], lis
     thickness = model.heights.slab
     if thickness is None:
         return [], ["There is no floor, because its thickness is not set."]
-    outlines = [Polygon(part.exterior) for part in polygon_parts(plan.solid)]
-    enclosing = [
-        outline
-        for outline in outlines
-        if any(outline.contains(space.polygon.representative_point()) for space in plan.spaces)
-    ]
+    enclosing = enclosing_outlines(plan)
     if not enclosing:
         return [], ["There is no floor, because the walls do not enclose a room."]
     floors = polygon_parts(union(enclosing, GRID_MM / MM_PER_UNIT[model.unit]))
     return [Layer(-thickness, 0.0, floor) for floor in floors], []
+
+
+# --- Roof ---
+
+
+class _Roofs:
+    """Puts the roof on the walls: it and the walls below it end where the other begins."""
+
+    def __init__(self, model: m.BuildingModel, plan: PlanGeometry, mm: float) -> None:
+        self.model, self.plan, self.mm = model, plan, mm
+        self.join, self.grid = JOIN_MM * mm, GRID_MM * mm
+        self.base = roofs.roof_base(model)
+        #: Seen from above, the place below any roof.
+        self.edge = MultiPolygon([part.area for part in plan.roof.parts] if plan.roof else [])
+        #: Places where something is higher than the underside of the roof.
+        self.gaps: list[Polygon | MultiPolygon] = []
+
+    def build(
+        self,
+        walls: list[list[Layer]],
+        whole: Sequence[Polygon | MultiPolygon],
+        outer: Sequence[bool],
+        columns: list[list[Layer]],
+    ) -> tuple[list[list[Layer]], list[str]]:
+        """The layers of each roof. Changes the tops of `walls` and `columns`.
+
+        `whole` is where the walls are at their upper end, without openings.
+        """
+        roof, plan = self.model.roof, self.plan.roof
+        if roof is None:
+            return [], []
+        if not roofs.is_known(roof):
+            return [], [f"There is no roof, because {roofs.what_is_missing(roof)} is not set."]
+        if plan is None or not plan.parts:
+            return [], ["There is no roof, because it could not be closed over the walls."]
+        everything = [*walls, *columns]
+        if roof.form == "flat":
+            assert roof.thickness is not None
+            top = self.base + roof.thickness
+            return [self._level(part.area, top, everything) for part in plan.parts], []
+        steep = roofs.steepness(roof)
+        if roof.thickness is None:
+            above = plan.surface(self.base, steep)
+            self._leave_out_higher(everything)
+            return [
+                [Layer(self.base, above, self._without_gaps(part.area))] for part in plan.parts
+            ], []
+        below = plan.surface(self.base - roof.overhang * steep, steep)
+        above = below.raised(roof.thickness * math.hypot(1.0, steep))
+        facade = union(
+            [axis.quad() for axis, is_outer in zip(self.plan.axes, outer, strict=True) if is_outer],
+            self.grid,
+        )
+        house = plan.outline.buffer(self.join, join_style="mitre")
+        for layers, area, is_outer in zip(walls, whole, outer, strict=True):
+            # Where another wall crosses the outer one, that part of it is an outer wall as well.
+            rising = area if is_outer else shapely.intersection(area, facade)
+            self._fit(layers, rising, below, house)
+        for layers in columns:
+            within = shapely.intersection(layers[-1].area, facade).area > self.join**2
+            self._fit(layers, layers[-1].area if within else MultiPolygon(), below, house)
+        return [[Layer(below, above, self._without_gaps(part.area))] for part in plan.parts], []
+
+    def _level(self, area: Polygon, top: float, others: list[list[Layer]]) -> list[Layer]:
+        """A flat roof lies between walls that are higher."""
+        ends = {layer.top for layers in others for layer in layers if self.base < layer.top < top}
+        result = []
+        for low, high in itertools.pairwise(sorted({self.base, top, *ends})):
+            middle = (low + high) / 2.0
+            beside = [
+                layer.area
+                for layers in others
+                for layer in layers
+                if layer.bottom < middle < layer.top
+            ]
+            free = difference(area, union(beside, self.grid), self.grid) if beside else area
+            result.append(Layer(low, high, _solid_parts(free, self.join)))
+        return result
+
+    def _leave_out_higher(self, elements: list[list[Layer]]) -> None:
+        self.gaps += [
+            layer.area
+            for layers in elements
+            for layer in layers
+            if layer.top > self.base + self.join
+        ]
+
+    def _without_gaps(self, area: Polygon) -> MultiPolygon:
+        gaps = [gap for gap in self.gaps if gap.intersects(area)]
+        free = difference(area, union(gaps, self.grid), self.grid) if gaps else area
+        return _solid_parts(free, self.join)
+
+    def _fit(
+        self,
+        layers: list[Layer],
+        rising: Polygon | MultiPolygon,
+        below: Surface,
+        house: Polygon | MultiPolygon,
+    ) -> None:
+        """Lets a wall or column end at the underside of the roof.
+
+        `rising` is the part of it that goes on up to there from the height of the storey.
+        """
+        last = layers[-1]
+        if last.top > self.base + self.join:
+            self._leave_out_higher([layers])
+            return
+        lower = _below(below, last.top, last.area)
+        parts = [_solid_parts(slope.area, self.join) for slope in lower]
+        if any(part.area for part in parts):
+            lowest = min(
+                slope.at(x, y)
+                for slope in lower
+                for x, y in shapely.get_coordinates(slope.area).tolist()
+            )
+            beyond = _solid_parts(difference(last.area, self.edge, self.grid), self.join)
+            if beyond.area or lowest < last.bottom + self.join:
+                # It goes on beyond the roof, or there is a door in it. The roof makes way instead.
+                self.gaps += parts
+            else:
+                around = shapely.box(*shapely.bounds(last.area)).buffer(self.join * 10.0)
+                rest = difference(
+                    around, union([slope.area for slope in lower], self.grid), self.grid
+                )
+                level = [Slope(part, last.top, 0.0, 0.0) for part in polygon_parts(rest)]
+                layers[-1] = Layer(last.bottom, Surface((*lower, *level)), last.area)
+        if last.top >= self.base - self.join:
+            inside = _solid_parts(shapely.intersection(rising, house), self.join)
+            if inside.area:
+                layers.append(Layer(layers[-1].top, below, inside))
+
+
+def _below(surface: Surface, height: float, area: Polygon | MultiPolygon) -> list[Slope]:
+    """Where the surface is lower than `height` over this area."""
+    result = []
+    for slope in surface.slopes:
+        if not slope.area.intersects(area):
+            continue
+        part = shapely.intersection(slope.area, area)
+        steep = math.hypot(slope.dx, slope.dy)
+        up = (slope.dx / steep, slope.dy / steep)
+        corners = shapely.get_coordinates(part).tolist()
+        if not corners or min(slope.at(x, y) for x, y in corners) >= height:
+            continue
+        # Everything on the lower side of the line at which the slope has this height.
+        far = 2.0 * max(math.dist(corners[0], corner) for corner in corners) + 1.0
+        x, y = corners[0]
+        ahead = (height - slope.at(x, y)) / steep
+        lower = Axis(
+            (x + up[0] * (ahead - far), y + up[1] * (ahead - far)),
+            (x + up[0] * ahead, y + up[1] * ahead),
+            far,
+        ).quad()
+        result += [
+            Slope(piece, slope.base, slope.dx, slope.dy)
+            for piece in polygon_parts(shapely.intersection(part, lower))
+        ]
+    return result

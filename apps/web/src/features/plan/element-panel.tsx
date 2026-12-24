@@ -29,12 +29,14 @@ import {
   offsetWalls,
   remove,
   resizeStair,
+  setRoofSide,
   setStairForm,
   setSteps,
   setWallLength,
   turnStair,
   updateColumn,
   updateOpenings,
+  updateRoof,
   updateRoom,
   updateStair,
   updateWalls,
@@ -45,6 +47,7 @@ import { findMaterial, wallKind } from "./materials";
 import { MaterialSelect } from "./materials-panel";
 import { ELEMENT_NAMES, OPENING_NAMES } from "./names";
 import { isUncertain } from "./review";
+import { facing, hasSides, isLow, sideAbove } from "./roof";
 import { type Edge, STAIR_FORMS, type StairForm, endsOf, sizesOf, stepSize } from "./stairs";
 
 interface Props {
@@ -256,6 +259,7 @@ function WallFields({ editor, state, unit, walls }: FieldProps & { walls: Wall[]
           }
         }}
       />
+      <RoofFields editor={editor} state={state} walls={walls} />
       {single && (
         <>
           <LengthField
@@ -295,6 +299,52 @@ function WallFields({ editor, state, unit, walls }: FieldProps & { walls: Wall[]
         </Button>
       )}
     </>
+  );
+}
+
+/** What the roof does above outer walls. */
+function RoofFields({ editor, state, walls }: { editor: PlanEditor; state: EditorState; walls: Wall[] }) {
+  const { model, resolution } = state;
+  const { roof } = model;
+  const sides = walls.flatMap(({ id }) => sideAbove(resolution, id) ?? []);
+  const [side] = sides;
+  if (!side || sides.length < walls.length) return null;
+  if (roof?.form === "shed") {
+    if (sides.some((item) => item !== side)) return null;
+    return isLow(roof, side) ? (
+      <Properties entries={[["Roof above", "Low side"]]} />
+    ) : (
+      <Button size="sm" className="my-1" onClick={() => editor.apply((base) => updateRoof(base, { direction: facing(side) }))}>
+        Make this the low side of the roof
+      </Button>
+    );
+  }
+  if (!hasSides(roof)) return null;
+  // Walls in one line are under the same slope.
+  const ids = new Set(sides.flatMap(({ wall_ids }) => wall_ids));
+  const chosen = shared(walls, ({ roof_side }) => roof_side);
+  const gable = shared(sides, (item) => item.gable);
+  const possible = sides.every(({ can_be_gable }) => can_be_gable);
+  return (
+    <SelectField
+      label="Roof above"
+      value={chosen === undefined ? "mixed" : (chosen ?? "form")}
+      hint={possible ? undefined : "A gable needs a corner that points outwards at both ends."}
+      onChange={(event) => {
+        const { value } = event.target;
+        if (value === "mixed") return;
+        editor.apply((base) => setRoofSide(base, ids, value === "slope" || value === "gable" ? value : null));
+      }}
+    >
+      {chosen === undefined && <option value="mixed">Different</option>}
+      <option value="form">
+        As the form{chosen === null && gable !== undefined ? ` (${gable ? "gable" : "slope"})` : ""}
+      </option>
+      <option value="slope">Slope</option>
+      <option value="gable" disabled={!possible && chosen !== "gable"}>
+        Gable
+      </option>
+    </SelectField>
   );
 }
 

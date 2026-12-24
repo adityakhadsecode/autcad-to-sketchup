@@ -19,7 +19,8 @@
               "wall",
               "column",
               "slab",
-              "stair"
+              "stair",
+              "roof"
             ]
           },
           "count": {

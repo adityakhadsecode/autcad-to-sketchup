@@ -9,15 +9,16 @@ import itertools
 import math
 from collections import defaultdict
 from collections.abc import Iterable, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 
 import numpy as np
 import shapely
 from shapely import MultiPolygon, Point, Polygon, STRtree
 
-from app.geometry.axis import Axis, Vec, cross
+from app.geometry.axis import Axis, Vec, cluster, cross
 from app.geometry.diagnostics import plural
 from app.geometry.overlay import GRID_MM, difference, differences, union
+from app.geometry.roof import RoofPlan, plan_roof
 from app.geometry.stairs import stair_issues
 from app.schemas import model as m
 from app.schemas.ir import MM_PER_UNIT
@@ -52,6 +53,9 @@ class PlanGeometry:
     exposure: list[m.Exposure | None]
     #: Pairs of walls that lie on top of each other.
     stacked: list[tuple[int, int]]
+    #: Where the slopes of the roof are, if the model has one.
+    roof: RoofPlan | None = None
+    roof_issues: list[m.ModelIssue] = field(default_factory=list)
 
 
 def model_origin(model: m.BuildingModel) -> Vec:
@@ -86,29 +90,6 @@ class _End:
     #: Direction from the joint into the wall.
     outward: Vec
     half: float
-
-
-def cluster(points: Sequence[Vec], tolerance: float) -> list[list[int]]:
-    """Groups points that lie within `tolerance` of each other, also through other points."""
-    if not points:
-        return []
-    geometry = shapely.points(np.array(points))
-    left, right = STRtree(geometry).query(geometry, predicate="dwithin", distance=tolerance)
-    parent = list(range(len(points)))
-
-    def find(index: int) -> int:
-        while parent[index] != index:
-            parent[index] = parent[parent[index]]
-            index = parent[index]
-        return index
-
-    for a, b in zip(left.tolist(), right.tolist(), strict=True):
-        if a < b:
-            parent[find(b)] = find(a)
-    groups: dict[int, list[int]] = defaultdict(list)
-    for index in range(len(points)):
-        groups[find(index)].append(index)
-    return list(groups.values())
 
 
 def _joint_corners(node: Vec, ends: list[_End]) -> dict[_End, tuple[list[Vec], list[Vec]]]:
@@ -373,7 +354,7 @@ def build_plan(model: m.BuildingModel) -> PlanGeometry:
     solid = union([*footprints, *columns], GRID_MM * mm)
     if not solid.is_empty:
         solid = _close_cracks(solid, CRACK_MM * mm)
-    return PlanGeometry(
+    plan = PlanGeometry(
         origin=origin,
         axes=axes,
         footprints=footprints,
@@ -382,6 +363,8 @@ def build_plan(model: m.BuildingModel) -> PlanGeometry:
         exposure=_exposures(axes, solid, mm),
         stacked=stacked,
     )
+    plan.roof, plan.roof_issues = plan_roof(model, axes, enclosing_outlines(plan), origin)
+    return plan
 
 
 # --- Result ---
@@ -398,6 +381,42 @@ def _rings(polygon: Polygon):
     clean = polygon.simplify(0.0)
     clean = polygon if clean.is_empty else clean.normalize()
     return [clean.exterior, *clean.interiors]
+
+
+def enclosing_outlines(plan: PlanGeometry) -> list[Polygon]:
+    """The outer edge of every part of the building that has a room in it."""
+    outlines = [Polygon(part.exterior) for part in polygon_parts(plan.solid)]
+    return [
+        outline
+        for outline in outlines
+        if any(outline.contains(space.polygon.representative_point()) for space in plan.spaces)
+    ]
+
+
+def _resolved_roofs(model: m.BuildingModel, plan: PlanGeometry) -> list[m.ResolvedRoof]:
+    origin = plan.origin
+    return [
+        m.ResolvedRoof(
+            outline=polygon_rings(part.area, origin),
+            sides=[
+                m.ResolvedRoofSide(
+                    start=_drawn(side.start, origin),
+                    end=_drawn(side.end, origin),
+                    wall_ids=[model.walls[index].id for index in side.walls],
+                    gable=side.gable,
+                    can_be_gable=side.can_be_gable,
+                )
+                for side in part.sides
+            ],
+            lines=[
+                m.ResolvedRoofLine(
+                    kind=line.kind, start=_drawn(line.start, origin), end=_drawn(line.end, origin)
+                )
+                for line in part.lines
+            ],
+        )
+        for part in (plan.roof.parts if plan.roof else [])
+    ]
 
 
 def resolve(model: m.BuildingModel, plan: PlanGeometry | None = None) -> m.Resolution:
@@ -440,8 +459,15 @@ def resolve(model: m.BuildingModel, plan: PlanGeometry | None = None) -> m.Resol
         *_loose_ends(model, plan, mm),
         *stair_issues(model, plan.origin, plan.solid),
         *room_issues,
+        *plan.roof_issues,
     ]
-    return m.Resolution(walls=walls, rooms=rooms, issues=issues, missing=missing_heights(model))
+    return m.Resolution(
+        walls=walls,
+        rooms=rooms,
+        roofs=_resolved_roofs(model, plan),
+        issues=issues,
+        missing=missing_heights(model),
+    )
 
 
 # --- Heights ---

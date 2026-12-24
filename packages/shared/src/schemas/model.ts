@@ -49,6 +49,8 @@ export const wallSchema = z.object({
   height: lengthSchema.nullable(),
   /** Set by a person. Null: follows from the plan, see `resolution`. */
   classification: z.enum(["external", "internal"]).nullable(),
+  /** What the roof does above an outer wall. Null: follows from the form of the roof. */
+  roof_side: z.enum(["slope", "gable"]).nullable().default(null),
   material: materialIdSchema,
   source: sourceSchema,
 });
@@ -153,6 +155,24 @@ export const heightsSchema = z.object({
 });
 export type Heights = z.infer<typeof heightsSchema>;
 
+/**
+ * One roof over everything that encloses a room. A floor plan only shows where it is, so the rest is
+ * asked for. A pitched roof begins at the outer face of the outer walls, at the storey height.
+ */
+export const roofSchema = z.object({
+  form: z.enum(["flat", "shed", "gable", "hip"]),
+  /** In degrees. All slopes have the same. */
+  pitch: z.number().min(1).max(80).nullable().default(null),
+  /** How far it reaches over the outer walls, seen from above. */
+  overhang: z.number().min(0).max(1e12).default(0),
+  /** At right angles to the slope. Null: a pitched roof is solid down to the top of the walls. */
+  thickness: lengthSchema.nullable().default(null),
+  /** Shed roofs only: where the low side is, in degrees from the X axis, counter-clockwise. */
+  direction: z.number().min(0).lt(360).nullable().default(null),
+});
+export type Roof = z.infer<typeof roofSchema>;
+export type RoofForm = Roof["form"];
+
 // --- Materials -------------------------------------------------------------------------------------
 
 export const materialSchema = z.object({
@@ -173,6 +193,7 @@ export const finishesSchema = z.object({
   column: materialIdSchema,
   slab: materialIdSchema,
   stair: materialIdSchema,
+  roof: materialIdSchema,
 });
 export type Finishes = z.infer<typeof finishesSchema>;
 export type FinishKind = keyof Finishes;
@@ -184,6 +205,7 @@ export const NO_FINISHES: Finishes = {
   column: null,
   slab: null,
   stair: null,
+  roof: null,
 };
 
 export const buildingModelSchema = z.object({
@@ -195,6 +217,8 @@ export const buildingModelSchema = z.object({
   columns: z.array(columnSchema).max(MODEL_LIMITS.columns),
   stairs: z.array(stairSchema).max(MODEL_LIMITS.stairs),
   rooms: z.array(roomSchema).max(MODEL_LIMITS.rooms),
+  /** Null: the building has no roof. */
+  roof: roofSchema.nullable().default(null),
   materials: z.array(materialSchema).max(MODEL_LIMITS.materials).default([]),
   finishes: finishesSchema.default(NO_FINISHES),
 }).superRefine((model, context) => {
@@ -260,6 +284,9 @@ export const modelIssueCodeSchema = z.enum([
   "stair_incomplete",
   "stair_steps",
   "stair_in_wall",
+  "roof_incomplete",
+  "roof_gable",
+  "roof_form",
 ]);
 export type ModelIssueCode = z.infer<typeof modelIssueCodeSchema>;
 
@@ -280,6 +307,28 @@ export const missingHeightSchema = z.object({
   element_ids: z.array(z.string()).min(1),
 });
 export type MissingHeight = z.infer<typeof missingHeightSchema>;
+
+export const roofLineKindSchema = z.enum(["ridge", "hip", "valley"]);
+export type RoofLineKind = z.infer<typeof roofLineKindSchema>;
+
+/** The roof over one part of the building, seen from above. */
+export const resolvedRoofSchema = z.object({
+  outline: polygonSchema,
+  sides: z.array(
+    z.object({
+      start: pointSchema,
+      end: pointSchema,
+      /** The outer walls below it. */
+      wall_ids: z.array(z.string()),
+      gable: z.boolean(),
+      /** Only between two corners that point outwards, and only if the roof has slopes on its sides. */
+      can_be_gable: z.boolean(),
+    }),
+  ),
+  /** Where two slopes meet. */
+  lines: z.array(z.object({ kind: roofLineKindSchema, start: pointSchema, end: pointSchema })),
+});
+export type ResolvedRoof = z.infer<typeof resolvedRoofSchema>;
 
 /** Geometry that follows from the model. Computed by the processor, never edited or stored on its own. */
 export const resolutionSchema = z.object({
@@ -303,6 +352,7 @@ export const resolutionSchema = z.object({
       label_point: pointSchema,
     }),
   ),
+  roofs: z.array(resolvedRoofSchema).default([]),
   issues: z.array(modelIssueSchema),
   missing: z.array(missingHeightSchema).default([]),
 });

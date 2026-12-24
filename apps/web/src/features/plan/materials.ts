@@ -59,6 +59,7 @@ export const FINISH_NAMES: Record<FinishKind, string> = {
   column: "Columns",
   slab: "Floors",
   stair: "Stairs",
+  roof: "Roof",
 };
 
 /** The kinds that this plan has, or for which something is set. */
@@ -67,6 +68,7 @@ export function finishKinds(model: BuildingModel, resolution: Pick<Resolution, "
   if (model.columns.length) present.add("column");
   if (model.heights.slab !== null) present.add("slab");
   if (model.stairs.length) present.add("stair");
+  if (model.roof) present.add("roof");
   return (Object.keys(FINISH_NAMES) as FinishKind[]).filter(
     (kind) => present.has(kind) || model.finishes[kind] !== null,
   );

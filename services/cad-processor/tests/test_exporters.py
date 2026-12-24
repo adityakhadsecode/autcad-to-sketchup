@@ -1,6 +1,7 @@
 """The files for other programs, read again by readers that others wrote."""
 
 import json
+import math
 import zipfile
 from datetime import UTC, datetime
 
@@ -40,6 +41,7 @@ NAMES = [
     "Stair_1_flight_1",
     "Stair_1_landing_1",
     "Stair_1_flight_2",
+    "Roof_1",
 ]
 
 
@@ -59,6 +61,7 @@ def everything(origin=(0.0, 0.0), angle=0.0) -> Building:
         ]
         landing = [(100, 1700), (1100, 1700), (1100, 3100), (100, 3100)]
         plan.stairs.append(stair(flights, [[(x + a, y + b) for a, b in landing]]))
+    plan.roof = m.Roof(form="gable", pitch=30, overhang=400, thickness=200)
     return build(plan)
 
 
@@ -104,9 +107,11 @@ def test_every_file_holds_the_same_building(tmp_path, name, origin):
     high = np.max([mesh.bounds[1] for mesh in found.values()], axis=0)
     away = offset(building)
     assert away == ((0, 0) if origin == (0.0, 0.0) else (447_000, 5_413_000))
-    start = [origin[0] / 1000 - 0.15 - away[0], origin[1] / 1000 - 0.15 - away[1], -0.2]
+    start = [origin[0] / 1000 - 0.55 - away[0], origin[1] / 1000 - 0.55 - away[1], -0.2]
     assert low == pytest.approx(start, abs=1e-5)
-    assert high - low == pytest.approx([5.3, 4.3, 3.2], abs=1e-5)
+    slope = math.radians(30)
+    height = 3.2 + 2.15 * math.tan(slope) + 0.2 / math.cos(slope)
+    assert high - low == pytest.approx([6.1, 5.1, height], abs=1e-5)
 
 
 @pytest.mark.parametrize("unit", ["mm", "cm", "m", "in", "ft"])
@@ -216,6 +221,7 @@ def test_every_element_is_a_component_in_its_group(tmp_path):
         "Columns": ["Column_1"],
         "Floors": ["Floor_1"],
         "Stairs": ["Stair_1_flight_1", "Stair_1_landing_1", "Stair_1_flight_2"],
+        "Roofs": ["Roof_1"],
     }
     # Definitions come before what refers to them. Blender ignores the reference otherwise.
     space = {"c": NAMESPACE}
@@ -241,6 +247,7 @@ def test_each_kind_has_a_material_in_every_format(tmp_path):
         "Column": [*COLORS["column"]],
         "Floor": [*COLORS["slab"]],
         "Stair": [*COLORS["stair"]],
+        "Roof": [*COLORS["roof"]],
     }
     assert shown == expected
     used = {

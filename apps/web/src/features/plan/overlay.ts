@@ -48,6 +48,7 @@ export const PLAN_COLORS = {
   opening: "#a3adb5",
   column: "#b7a0e6",
   stair: "#a3c585",
+  roof: "#e58aa4",
   room: "#e8ebed",
 } as const;
 const ACCENT = "#5fb0ea";
@@ -391,6 +392,14 @@ export class PlanOverlay implements CanvasOverlay {
       context.stroke(layout.stairs);
       for (const stair of model.stairs) this.drawWay(frame, stair, pixel);
 
+      context.strokeStyle = PLAN_COLORS.roof;
+      context.lineWidth = 1.5 * pixel;
+      context.stroke(layout.ridges);
+      context.lineWidth = pixel;
+      context.stroke(layout.slopes);
+      context.setLineDash([8 * pixel, 5 * pixel]);
+      context.stroke(layout.eaves);
+
       context.strokeStyle = WARN;
       context.lineWidth = 1.5 * pixel;
       context.setLineDash([5 * pixel, 4 * pixel]);
@@ -693,6 +702,11 @@ interface Layout {
   columns: Path2D;
   stairs: Path2D;
   steps: Path2D;
+  /** The edge of the roof. */
+  eaves: Path2D;
+  ridges: Path2D;
+  /** Hips and valleys, where the slopes of two sides meet. */
+  slopes: Path2D;
   /** Outlines of what is not certain. Walls are tinted instead, because dashes would run across their doors. */
   uncertain: Path2D;
   uncertainWalls: Path2D;
@@ -708,6 +722,9 @@ function buildLayout({ model, resolution, resolvedModel }: EditorState, origin: 
     columns: new Path2D(),
     stairs: new Path2D(),
     steps: new Path2D(),
+    eaves: new Path2D(),
+    ridges: new Path2D(),
+    slopes: new Path2D(),
     uncertain: new Path2D(),
     uncertainWalls: new Path2D(),
   };
@@ -743,6 +760,15 @@ function buildLayout({ model, resolution, resolvedModel }: EditorState, origin: 
       layout.steps.lineTo(...subtract(end, origin));
     }
     for (const landing of landings) layout.steps.addPath(ring(local(landing)));
+  }
+
+  for (const { outline, lines } of model.roof ? resolution.roofs : []) {
+    addPolygon(layout.eaves, outline);
+    for (const { kind, start, end } of lines) {
+      const path = kind === "ridge" ? layout.ridges : layout.slopes;
+      path.moveTo(...subtract(start, origin));
+      path.lineTo(...subtract(end, origin));
+    }
   }
 
   for (const item of elementsOf(model).values()) {

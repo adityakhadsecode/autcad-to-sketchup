@@ -14,7 +14,7 @@ import itertools
 import math
 from collections import defaultdict
 from collections.abc import Callable, Iterable, Sequence
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 
 import numpy as np
 import shapely
@@ -29,14 +29,55 @@ FlatFace = tuple[list[Loop], tuple[float, float, float], Callable[[Key], Vec2]]
 
 
 @dataclass(frozen=True)
+class Slope:
+    """A plane over a part of the plan. The height at a place is `base + dx * x + dy * y`."""
+
+    area: Polygon
+    base: float
+    dx: float
+    dy: float
+
+    def at(self, x, y):
+        return self.base + self.dx * x + self.dy * y
+
+    @property
+    def normal(self) -> tuple[float, float, float]:
+        length = math.hypot(self.dx, self.dy, 1.0)
+        return (-self.dx / length, -self.dy / length, 1.0 / length)
+
+
+@dataclass(frozen=True)
+class Surface:
+    """A height that is not the same everywhere. Next to each other, slopes have the same height."""
+
+    slopes: tuple[Slope, ...]
+
+    def raised(self, by: float) -> "Surface":
+        return Surface(tuple(replace(slope, base=slope.base + by) for slope in self.slopes))
+
+    def volume_over(self, area: Polygon | MultiPolygon) -> float:
+        total = 0.0
+        for slope in self.slopes:
+            part = shapely.intersection(slope.area, area)
+            if part.area:
+                total += part.area * slope.at(*shapely.get_coordinates(shapely.centroid(part))[0])
+        return total
+
+
+@dataclass(frozen=True)
 class Layer:
-    bottom: float
-    top: float
+    bottom: float | Surface
+    top: float | Surface
     area: Polygon | MultiPolygon
 
     @property
     def volume(self) -> float:
-        return self.area.area * (self.top - self.bottom)
+        return self._below(self.top) - self._below(self.bottom)
+
+    def _below(self, height: float | Surface) -> float:
+        if isinstance(height, Surface):
+            return height.volume_over(self.area)
+        return self.area.area * height
 
 
 @dataclass(frozen=True)
@@ -113,36 +154,54 @@ class Solid:
 def stack(layers: Sequence[Layer], grid: float) -> Solid | None:
     """The solid made of layers that do not overlap in height. None if they are all empty.
 
-    Corners are rounded to `grid`, which has to be far below anything that matters.
+    Corners are rounded to `grid`, which has to be far below anything that matters. Surfaces have to
+    be above all layers with a level top, and in the order of the layers.
     """
-    layers = sorted(
-        (layer for layer in layers if layer.top > layer.bottom and layer.area.area > 0),
-        key=lambda layer: layer.bottom,
-    )
-    cells = _Cells.of([layer.area for layer in layers], grid) if layers else None
+    layers = [layer for layer in layers if layer.area.area > 0 and _is_open(layer)]
+    ends = [height for layer in layers for height in (layer.bottom, layer.top)]
+    surfaces = list(dict.fromkeys(end for end in ends if isinstance(end, Surface)))
+    flat = sorted({end for end in ends if not isinstance(end, Surface)})
+    levels: list[float | Surface] = [*flat, *surfaces]
+    edges = [
+        slope.area
+        for surface in surfaces
+        for slope in surface.slopes
+        if any(slope.area.intersects(layer.area) for layer in layers)
+    ]
+    cells = _Cells.of([layer.area for layer in layers], edges, grid) if layers else None
     if cells is None:
         return None
-    levels = sorted({height for layer in layers for height in (layer.bottom, layer.top)})
     # One column for each space between two levels, with empty ones below and above everything.
     filled = np.zeros((len(cells.rings), len(levels) + 1), dtype=bool)
     for index, layer in enumerate(layers):
-        filled[:, levels.index(layer.bottom) + 1] = cells.inside[:, index]
+        first, last = levels.index(layer.bottom), levels.index(layer.top)
+        filled[:, first + 1 : last + 1] |= cells.inside[:, [index]]
+    heights = _Heights(cells, levels, 4.0 * grid)
+    # Where two levels meet, there is nothing between them.
+    filled[:, 1:-1] &= heights.are_apart
 
-    flat = _Tracer(cells.at)
+    tracer = Tracer(cells.at)
     faces: list[FlatFace] = []
     for level in range(len(levels)):
         below, above = filled[:, level], filled[:, level + 1]
         for chosen, up in ((below & ~above, True), (above & ~below, False)):
-            for loops in flat.polygons(cells.outline(chosen)):
-                keyed = [[(node, level) for node in loop] for loop in loops]
-                if not up:
-                    keyed = [loop[::-1] for loop in keyed]
-                faces.append(
-                    (keyed, (0.0, 0.0, 1.0 if up else -1.0), _mirrored(cells.points, not up))
-                )
+            for part, upwards in heights.planes(level, chosen):
+                normal = upwards if up else (-upwards[0], -upwards[1], -upwards[2])
+                for loops in tracer.polygons(cells.outline(part)):
+                    keyed = [[heights.key(node, level) for node in loop] for loop in loops]
+                    if not up:
+                        keyed = [loop[::-1] for loop in keyed]
+                    faces.append((keyed, normal, _mirrored(cells.points, not up)))
     for chain, exposed in _sides(cells, filled):
-        faces += _side_faces(cells.points, levels, chain, exposed)
-    return _assemble(cells.points, levels, faces, grid, sum(layer.volume for layer in layers))
+        faces += _side_faces(cells.points, heights, chain, exposed)
+    volume = sum(layer.volume for layer in layers)
+    return _assemble(cells.points, heights, faces, grid, volume)
+
+
+def _is_open(layer: Layer) -> bool:
+    if isinstance(layer.bottom, Surface) or isinstance(layer.top, Surface):
+        return layer.bottom != layer.top
+    return layer.top > layer.bottom
 
 
 def extrude(
@@ -202,6 +261,7 @@ class _Cells:
     """Pieces of the plan that share their corners exactly."""
 
     def __init__(self, pieces: list[Polygon], areas: Sequence, grid: float) -> None:
+        self.middles = _middles(pieces)
         self.points: list[Vec2] = []
         self.straight = 4.0 * grid
         numbers: dict[Vec2, int] = {}
@@ -221,12 +281,35 @@ class _Cells:
                 for edge in zip(nodes, [*nodes[1:], nodes[0]], strict=True):
                     self.left[edge] = index
             self.rings.append(rings)
-        xs, ys = _middles(pieces).T
-        self.inside = np.column_stack([shapely.contains_xy(area, xs, ys) for area in areas])
+        self.inside = self.are_in(areas)
+
+    def are_in(self, areas: Sequence[Polygon | MultiPolygon]) -> np.ndarray:
+        """One row for each cell, one column for each area."""
+        xs, ys = self.middles.T
+        return np.column_stack([shapely.contains_xy(area, xs, ys) for area in areas])
+
+    def over(self, areas: Sequence[Polygon]) -> tuple[np.ndarray, np.ndarray]:
+        """For each cell that is used, whether it is in one of the areas, and in which one.
+
+        For those in none, as at a rounded edge, this is the closest one.
+        """
+        over = self.are_in(areas)
+        used, within = self.inside.any(axis=1), over.any(axis=1)
+        result = np.where(within & used, over.argmax(axis=1), -1)
+        for cell in np.flatnonzero(~within & used):
+            result[cell] = shapely.distance(areas, shapely.Point(self.middles[cell])).argmin()
+        return within, result
 
     @classmethod
-    def of(cls, areas: Sequence[Polygon | MultiPolygon], grid: float) -> "_Cells | None":
-        lines = shapely.unary_union(shapely.boundary(np.array(areas)), grid_size=grid)
+    def of(
+        cls,
+        areas: Sequence[Polygon | MultiPolygon],
+        dividers: Sequence[Polygon],
+        grid: float,
+    ) -> "_Cells | None":
+        """The pieces between the edges of all areas and dividers."""
+        edges = shapely.boundary(np.array([*areas, *dividers]))
+        lines = shapely.unary_union(edges, grid_size=grid)
         pieces = shapely.get_parts(shapely.polygonize(shapely.get_parts(lines)))
         pieces = shapely.orient_polygons(pieces, exterior_cw=False)
         return cls(list(pieces), areas, grid) if len(pieces) else None
@@ -252,6 +335,66 @@ class _Cells:
         """Whether all points are on the line from the first to the last."""
         points = [self.points[node] for node in nodes]
         return _farthest(points)[1] <= self.straight
+
+
+class _Heights:
+    """How high each level is at each corner of the cells."""
+
+    def __init__(self, cells: _Cells, levels: Sequence[float | Surface], near: float) -> None:
+        self.count = len(levels)
+        self._at = np.empty((len(cells.points), len(levels)))
+        #: For each surface, the slope over each cell.
+        self._slopes: dict[int, tuple[Surface, np.ndarray]] = {}
+        for index, level in enumerate(levels):
+            if isinstance(level, Surface):
+                within, chosen = cells.over([slope.area for slope in level.slopes])
+                self._slopes[index] = level, chosen
+                self._at[:, index] = self._of_surface(cells, level, within, chosen)
+            else:
+                self._at[:, index] = level
+        # Points that are at the same place on two levels are one.
+        self._lowest = np.zeros(self._at.shape, dtype=int)
+        for level in range(1, len(levels)):
+            same = self._at[:, level] - self._at[:, level - 1] <= near
+            self._lowest[:, level] = np.where(same, self._lowest[:, level - 1], level)
+        #: For each cell and each space between two levels, whether there is something between them.
+        self.are_apart = np.array(
+            [
+                (self._lowest[ring, 1:] == np.arange(1, len(levels))).any(axis=0)
+                for ring in ([node for loop in rings for node in loop] for rings in cells.rings)
+            ]
+        ).reshape(len(cells.rings), len(levels) - 1)
+
+    @staticmethod
+    def _of_surface(
+        cells: _Cells, surface: Surface, within: np.ndarray, chosen: np.ndarray
+    ) -> np.ndarray:
+        result = np.full(len(cells.points), np.nan)
+        # Slopes only go on beyond their edge where there is no other.
+        used = chosen >= 0
+        for cell in (*np.flatnonzero(used & within), *np.flatnonzero(used & ~within)):
+            slope = surface.slopes[chosen[cell]]
+            for node in (node for ring in cells.rings[cell] for node in ring):
+                if np.isnan(result[node]):
+                    result[node] = slope.at(*cells.points[node])
+        return result
+
+    def key(self, node: int, level: int) -> Key:
+        return node, int(self._lowest[node, level])
+
+    def at(self, key: Key) -> float:
+        return float(self._at[key])
+
+    def planes(
+        self, level: int, chosen: np.ndarray
+    ) -> Iterable[tuple[np.ndarray, tuple[float, float, float]]]:
+        """The chosen cells in groups that are in one plane on this level, with its direction."""
+        if level not in self._slopes:
+            yield chosen, (0.0, 0.0, 1.0)
+            return
+        surface, over = self._slopes[level]
+        for index in np.unique(over[chosen]).tolist():
+            yield chosen & (over == index), surface.slopes[index].normal
 
 
 def _middles(pieces: list[Polygon]) -> np.ndarray:
@@ -299,7 +442,7 @@ def _is_straight(a: Vec2, b: Vec2, c: Vec2, tolerance: float) -> bool:
 # --- Faces ---
 
 
-class _Tracer:
+class Tracer:
     """Joins directed edges to loops, and loops to polygons with holes."""
 
     def __init__(self, at: Callable[[int], Vec2]) -> None:
@@ -398,7 +541,7 @@ def _sides(cells: _Cells, filled: np.ndarray) -> Iterable[tuple[list[int], np.nd
             yield chain, np.array([exposed[item] for item in run])
 
 
-def _side_faces(points: list[Vec2], levels: list[float], chain: list[int], exposed: np.ndarray):
+def _side_faces(points: list[Vec2], heights: _Heights, chain: list[int], exposed: np.ndarray):
     """Joins the exposed parts of one plane. Seen from outside, the chain runs to the right."""
     (x0, y0), (x1, y1) = points[chain[0]], points[chain[-1]]
     length = math.hypot(x1 - x0, y1 - y0)
@@ -406,18 +549,21 @@ def _side_faces(points: list[Vec2], levels: list[float], chain: list[int], expos
     along = [0.0]
     for a, b in itertools.pairwise(chain):
         along.append(along[-1] + math.dist(points[a], points[b]))
-    height = len(levels)
+    count = heights.count
 
     # Numbered in one sequence, because the tracer works with single numbers.
     def number(column: int, level: int) -> int:
-        return column * height + level
+        return column * count + heights.key(chain[column], level)[1]
+
+    def key(corner: int) -> Key:
+        return chain[corner // count], corner % count
 
     def at(corner: int) -> Vec2:
-        return along[corner // height], levels[corner % height]
+        return along[corner // count], heights.at(key(corner))
 
     # Level i is the lower end of space i + 1.
     parts = {(int(column), int(space) - 1) for column, space in np.argwhere(exposed)}
-    edges = []
+    edges: dict[tuple[int, int], None] = {}
     for column, level in parts:
         corners = [
             number(column, level),
@@ -432,17 +578,23 @@ def _side_faces(points: list[Vec2], levels: list[float], chain: list[int], expos
             (column - 1, level),
         ]
         for side, neighbour in enumerate(neighbours):
-            if neighbour not in parts:
-                edges.append((corners[side], corners[(side + 1) % 4]))
+            start, end = corners[side], corners[(side + 1) % 4]
+            if neighbour in parts or start == end:
+                continue
+            # Where two levels meet, the upper and the lower edge can be the same.
+            if (end, start) in edges:
+                del edges[end, start]
+            else:
+                edges[start, end] = None
     positions = dict(zip(chain, along, strict=True))
-    for loops in _Tracer(at).polygons(edges):
-        keyed = [[(chain[corner // height], corner % height) for corner in loop] for loop in loops]
-        yield keyed, (dy, -dx, 0.0), lambda key: (positions[key[0]], levels[key[1]])
+    for loops in Tracer(at).polygons(edges):
+        keyed = [[key(corner) for corner in loop] for loop in loops]
+        yield keyed, (dy, -dx, 0.0), lambda key: (positions[key[0]], heights.at(key))
 
 
 def _assemble(
     points: list[Vec2],
-    levels: list[float],
+    heights: _Heights,
     faces: list[FlatFace],
     grid: float,
     expected_volume: float,
@@ -459,7 +611,7 @@ def _assemble(
     def number(key: Key) -> int:
         if key not in numbers:
             numbers[key] = len(vertices)
-            vertices.append((*points[key[0]], levels[key[1]]))
+            vertices.append((*points[key[0]], heights.at(key)))
         return numbers[key]
 
     result: list[Face] = []

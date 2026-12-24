@@ -60,6 +60,18 @@ export function parseLength(text: string, unit: Unit): number | null {
   return from && (Number(match[1]) * MM_PER_UNIT[from]) / MM_PER_UNIT[unit];
 }
 
+/**
+ * Reads the angle of a slope typed by a person, in degrees: "35", "35°", "6:12" (rise to run) or "70%".
+ * Returns null when it is none of these.
+ */
+export function parseSlope(text: string): number | null {
+  const match = /^(\d+(?:\.\d+)?|\.\d+)\s*(?:(°|%)|[:/]\s*(\d+(?:\.\d+)?))?$/.exec(text.trim().replace(",", "."));
+  if (!match) return null;
+  const [, first, sign, run] = match;
+  if (sign !== "%" && run === undefined) return Number(first);
+  return (Math.atan2(Number(first), sign ? 100 : Number(run)) * 180) / Math.PI;
+}
+
 /** An area in square metres, or in square drawing units when the unit is unknown. */
 export function formatArea(value: number, unit: Unit | null, decimals = 3): string {
   if (!unit) return `${formatNumber(value, 2)} units²`;

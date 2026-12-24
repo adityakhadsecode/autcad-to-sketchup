@@ -2,7 +2,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { contrast, readableColor } from "@/features/drawing/colors";
 import { checkFile, suggestedName } from "@/features/upload/check-file";
 import { ApiRequestError, api, toRequestError } from "@/lib/api";
-import { formatArea, formatBytes, formatLength, lengthInput, parseLength } from "@/lib/format";
+import { formatArea, formatBytes, formatLength, lengthInput, parseLength, parseSlope } from "@/lib/format";
 
 describe("format", () => {
   it("adds metres to lengths in other units", () => {
@@ -34,6 +34,25 @@ describe("format", () => {
     const value = parseLength(text, unit);
     if (expected === null) expect(value).toBeNull();
     else expect(value).toBeCloseTo(expected, 9);
+  });
+
+  it.each([
+    ["35", 35],
+    ["35°", 35],
+    [" 22,5 ° ", 22.5],
+    ["6:12", 26.565],
+    ["12/12", 45],
+    ["50 %", 26.565],
+    ["100%", 45],
+    ["steep", null],
+    ["-5", null],
+    ["6:", null],
+    ["6:12%", null],
+    ["", null],
+  ])("reads the slope %j", (text, expected) => {
+    const value = parseSlope(text);
+    if (expected === null) expect(value).toBeNull();
+    else expect(value).toBeCloseTo(expected, 3);
   });
 
   it("writes lengths so that they can be read again", () => {

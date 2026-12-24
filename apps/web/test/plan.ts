@@ -10,6 +10,7 @@ export const wall = (id: string, start: Point, end: Point, thickness: number | n
   thickness,
   height: null,
   classification: null,
+  roof_side: null,
   material: null,
   source,
 });
@@ -36,6 +37,7 @@ export const model = (walls: Wall[], openings: Opening[] = []): BuildingModel =>
   columns: [],
   stairs: [],
   rooms: [],
+  roof: null,
   materials: [],
   finishes: NO_FINISHES,
 });
