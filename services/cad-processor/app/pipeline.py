@@ -47,6 +47,7 @@ def parse_drawing(path: Path, options: ParseOptions | None = None) -> ir.Drawing
         measurement=doc.header.get("$MEASUREMENT"),
         extents=extents,
         door_radii=door_swing_radii(entities),
+        linear_format=doc.header.get("$LUNITS"),
     )
     tol = diagnostics.tolerances(extents, units, options.gap_tolerance_mm, FLATTENING_RATIO)
     # Duplicates first: the other checks leave them out.

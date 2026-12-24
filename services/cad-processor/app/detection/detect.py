@@ -12,7 +12,7 @@ from collections.abc import Sequence
 
 import numpy as np
 import shapely
-from shapely import Geometry, Point, Polygon, STRtree
+from shapely import Geometry, LineString, Point, Polygon, STRtree
 
 from app.detection.elements import (
     FoundColumn,
@@ -20,6 +20,7 @@ from app.detection.elements import (
     find_room_names,
 )
 from app.detection.furniture import FoundFurniture, find_furniture
+from app.detection.layer_names import is_any_fixture
 from app.detection.linework import (
     ArcShape,
     Band,
@@ -76,8 +77,9 @@ def detect(
     model.rooms = builder.rooms(model, [space.polygon for space in plan.spaces])
     solid = builder.to_linework(plan.solid, model_origin(model))
     found, crowded = find_furniture(linework, settings, solid)
+    found, lamps = _without_lamps(found, linework, roles)
     furniture, too_many = _largest(found, m.MAX_FURNITURE)
-    too_many += _too_crowded(crowded)
+    too_many += _too_crowded(crowded) + lamps
     model.furniture = builder.furniture(furniture)
     issues = _unplaced_doors(linework, marks, walls) + _curved_walls(linework, settings) + too_many
     report = m.DetectionReport(
@@ -119,13 +121,50 @@ def _largest(
     return kept, [m.ModelIssue(code="furniture_left_out", severity="warning", message=message)]
 
 
+#: Nobody draws this many pieces of furniture without a name that says what they are.
+_MANY_LAMPS = 20
+
+
+def _without_lamps(
+    found: list[FoundFurniture], linework: Linework, roles: RoleTable
+) -> tuple[list[FoundFurniture], list[m.ModelIssue]]:
+    """On layers called "fixtures" are toilets and basins, or lamps. Many without a name are lamps.
+
+    The user can say that such a layer holds furniture, and then it is kept.
+    """
+    unclear = {
+        name
+        for name, role in roles.layers.items()
+        if role.role == "fixture" and role.origin == "name" and is_any_fixture(name)
+    }
+    unknown: dict[str, set[int]] = defaultdict(set)
+    for piece in found:
+        block = linework.nesting.get(piece.entity_ids[0]) if piece.entity_ids else None
+        if block and piece.kind == "other" and block[1] in unclear:
+            unknown[block[1]].add(id(piece))
+    lamps = {name: pieces for name, pieces in unknown.items() if len(pieces) >= _MANY_LAMPS}
+    if not lamps:
+        return found, []
+    gone = set().union(*lamps.values())
+    message = (
+        f"{len(gone)} objects on {_listed(list(lamps))} are probably lamps, so they were left out. "
+        "If they are furniture, set the meaning of the layer."
+    )
+    issue = m.ModelIssue(code="furniture_left_out", severity="warning", message=message)
+    return [piece for piece in found if id(piece) not in gone], [issue]
+
+
+def _listed(names: list[str]) -> str:
+    shown = ", ".join(f"“{name}”" for name in names[:3])
+    return f"{shown} and {len(names) - 3} more" if len(names) > 3 else shown
+
+
 def _too_crowded(names: list[str]) -> list[m.ModelIssue]:
     if not names:
         return []
-    shown = ", ".join(f"“{name}”" for name in names[:3])
-    if len(names) > 3:
-        shown += f" and {len(names) - 3} more"
-    message = f"Some furniture in {shown} was left out, because too many lines cross each other."
+    message = (
+        f"Some furniture in {_listed(names)} was left out, because too many lines cross each other."
+    )
     return [m.ModelIssue(code="furniture_left_out", severity="warning", message=message)]
 
 
@@ -164,6 +203,7 @@ class _Candidates:
         self._other = {id(segment) for stair in stairs for segment in stair.segments}
         self._other |= {id(segment) for mark in marks for segment in mark.symbol}
         self._other |= _nested_shapes(linework.segments)
+        self._other |= _leaves(linework.segments, marks)
         self._stairs = [stair.outline.buffer(-30.0) for stair in stairs if not stair.named]
         named = [item for item in self._all_lines() if item.item.role == "wall"]
         filled = [ring for ring in linework.rings if ring.filled and ring.item.role == "wall"]
@@ -238,7 +278,31 @@ class _Candidates:
         if line.item.id in self._used or id(line) in self._other:
             return False
         middle = Point((line.start[0] + line.end[0]) / 2.0, (line.start[1] + line.end[1]) / 2.0)
-        return not any(area.contains(middle) for area in self._stairs)
+        # Cladding and the steel inside a column are drawn within its outline.
+        return not any(area.contains(middle) for area in (*self._stairs, *self._columns))
+
+
+#: A door leaf is not thicker than this.
+_LEAF = 80.0
+
+
+def _leaves(segments: Sequence[Segment], marks: Sequence[Mark]) -> set[int]:
+    """Lines of door leaves. Drawn as thin rectangles they look like the pieces of a wall."""
+    leaves = [
+        LineString([mark.swing.hinge, mark.swing.ends[mark.swing.open_end]])
+        for mark in marks
+        if mark.swing and mark.swing.open_end is not None
+    ]
+    if not leaves or not segments:
+        return set()
+    lines = shapely.linestrings(np.array([(item.start, item.end) for item in segments]))
+    tree = STRtree(lines)
+    return {
+        id(segments[index])
+        for leaf in leaves
+        for index in tree.query(leaf.buffer(_LEAF), predicate="contains").tolist()
+        if segments[index].length >= 0.85 * leaf.length
+    }
 
 
 def _outlines(rings: Sequence[Ring]) -> list[Segment]:
@@ -334,6 +398,11 @@ def _single_lines(found: StripResult) -> StripResult:
     return StripResult(strips, [], found.faces)
 
 
+#: Furniture and shelves are shorter than this, or not as slender. In millimetres.
+_LONG_WALL = 3000.0
+_SLENDER = 8.0
+
+
 def _drop_unlikely(walls: list[FoundWall], strips: StripResult, guessed: bool) -> list[FoundWall]:
     """Without a wall layer, furniture also looks like walls. Walls hold on to each other."""
     walls = [wall for wall in walls if wall.length >= 50.0]
@@ -345,8 +414,12 @@ def _drop_unlikely(walls: list[FoundWall], strips: StripResult, guessed: bool) -
     result = []
     for wall in walls:
         ends = sum(wall.joined)
-        share = amounts.share(wall.thickness)
-        if ends == 2 or (ends == 1 and share >= 0.2) or (share >= 0.2 and wall.length >= 3000.0):
+        firm = ends - sum(wall.led)
+        usual = amounts.share(wall.thickness) >= 0.2
+        long = wall.length >= _LONG_WALL
+        slender = wall.length >= _SLENDER * wall.thickness
+        held = ends > 0 or wall.hosts > 0
+        if firm == 2 or (ends and usual) or (long and usual) or (long and slender and held):
             result.append(wall)
     return result
 

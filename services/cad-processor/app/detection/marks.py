@@ -151,21 +151,38 @@ class _Leaves:
     """Finds the line of a door leaf: from the hinge, as long as the radius."""
 
     def __init__(self, linework: Linework, settings: DetectionSettings) -> None:
-        low, high = 0.9 * settings.min_door_leaf, 1.1 * settings.max_door_leaf
+        low, high = 0.9 * settings.min_door_leaf, 1.3 * settings.max_door_leaf
         self._segments = [item for item in linework.segments if low <= item.length <= high]
         ends = [end for item in self._segments for end in (item.start, item.end)]
         self._tree = STRtree(shapely.points(np.array(ends))) if ends else None
 
-    def _tips(self, arc: ArcShape) -> list[Vec]:
+    def _near(self, arc: ArcShape, point: Vec, distance: float) -> Iterable[tuple[Vec, Vec, float]]:
+        """The near and the far end of the lines that begin at a point, and their length."""
         if self._tree is None:
-            return []
-        near = self._tree.query(shapely.Point(arc.center), predicate="dwithin", distance=60.0)
-        tips = []
-        for index in near.tolist():
+            return
+        found = self._tree.query(shapely.Point(point), predicate="dwithin", distance=distance)
+        for index in found.tolist():
             segment = self._segments[index // 2]
-            same = segment.item.owner == arc.item.owner
-            if same and abs(segment.length - arc.radius) <= 0.1 * arc.radius:
-                tips.append(segment.start if index % 2 else segment.end)
+            if segment.item.owner != arc.item.owner:
+                continue
+            ends = (segment.start, segment.end)
+            yield ends[index % 2], ends[1 - index % 2], segment.length
+
+    def _tips(self, arc: ArcShape) -> list[Vec]:
+        tips = [
+            far
+            for _, far, length in self._near(arc, arc.center, 60.0)
+            if abs(length - arc.radius) <= 0.1 * arc.radius
+        ]
+        # The leaf can also begin at the frame, a little behind the hinge.
+        for angle in (arc.start, arc.start + arc.sweep):
+            end = arc_point(arc.center, arc.radius, angle)
+            tips += [
+                near
+                for near, far, length in self._near(arc, end, 0.05 * arc.radius)
+                if arc.radius <= length <= 1.25 * arc.radius
+                and shapely.LineString([near, far]).distance(shapely.Point(arc.center)) <= 30.0
+            ]
         return tips
 
     def has(self, arc: ArcShape) -> bool:

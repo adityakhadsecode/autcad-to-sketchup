@@ -3,11 +3,11 @@
 | Phase | Status |
 |---|---|
 | 1 CAD foundation | **Done**, 23 December 2026 |
-| 2 Architectural detection | **Done on generated plans**, 24 December 2026. Not yet measured on real ones |
+| 2 Architectural detection | **Done**, 24 December 2026. Improved on 12 real drawings in Phase 6 |
 | 3 3D generation | **Done on generated plans**, 24 December 2026. Not yet opened in SketchUp |
 | 4 3D viewer | **Done**, 24 December 2026. Materials moved to Phase 6 |
 | 5 Export | **Done except for the test in SketchUp itself**, 24 December 2026 |
-| 6 Advanced features, including DWG | **In progress.** Stairs, materials, roofs, furniture and AI-assisted editing are done |
+| 6 Advanced features, including DWG | **In progress.** Everything but DWG is done; curved walls are still only reported |
 
 ## Phase 6: Advanced features
 
@@ -205,6 +205,62 @@ Known limits:
 - In a plan with more than 600 elements, the AI can only name whole groups, such as all doors, or what is selected.
 - In the 3D view, the list shows the changes, and the model follows after they are accepted.
 - The limit of ten requests a minute is for each session. A public site with a key needs real accounts first.
+
+### Better recognition
+
+Until now, recognition was only measured on plans from our own generator. It has now also been tried on drawings that other
+people made: 36 DXF files from freely licensed software packages, 12 of them floor plans. They are not part of this
+repository. Nine of the twelve are lighting plans of schools, hospitals and offices, most of them with nearly everything
+on layer 0. The others are a house, a villa and a furnished residence.
+
+**What changed**
+
+- **Walls** close in corners with a pier or a niche, and where walls of different thickness meet. Long outer walls are no
+  longer dropped when the layers say nothing. Foundation walls are left out.
+- **Doors** are found when the leaf begins behind the hinge. A leaf drawn as a thin rectangle is no longer a wall. A garage
+  door on its own layer is a door, and an opening with only a header above it is a passage and not a window.
+- **Columns** drawn as empty squares are found if at least four equal ones stand in rows.
+- **Room names** can take two lines ("MASTER" above "BEDROOM"), and a room number in a tag is a name. Device tags such as
+  "KP2" and notes such as "wall between garage and" are no longer names.
+- **Lamps** are not furniture. Twenty or more blocks with unknown names on a layer called "fixtures" are left out, and the
+  result says so. Whoever sets the meaning of the layer gets them back.
+- **Reading files**: decimal commas, blocks with a height scale of zero, and layers of attached drawings
+  ("house$0$A-WALL"). If the unit in the file cannot be right, the most likely one is suggested with the reason.
+
+| In the 12 real floor plans | Before | Now |
+|---|---|---|
+| Closed rooms | 248 | 397 |
+| Room labels that have a closed room of their own | 95 of 287 | 154 of 287 |
+| Doors | 408 | 473 |
+| Lamps built as furniture, in the 8 plans concerned | 2,448 | 6 |
+| Correct unit suggested, where the file names a wrong one | 0 of 9 | 8 of 9 |
+
+These numbers are counts, not accuracy: nobody has drawn the right answer for these plans. Whether the finds are right was
+checked by eye on pictures. Both versions were given the correct unit and the same labels. The house came out almost
+completely right. Over all plans, nearly half of the labelled rooms are still not closed on their own, so **correcting by
+hand remains part of the work**.
+
+| Generated plans | Before | Now |
+|---|---|---|
+| Rooms, everything on one layer with plain lines (50 plans; recall / precision) | 83.6 / 93.3 % | 87.9 / 94.6 % |
+| Walls, the same | 98.1 / 99.6 % | 98.5 / 99.2 % |
+| Rooms, the same, on 20 plans never used before | 83.9 / 92.3 % | 88.9 / 94.7 % |
+| All 18 styles together, 900 drawings: rooms | 98.3 / 99.2 % | 98.7 / 99.3 % |
+
+All 36 files were also taken through the whole chain. None crashes. All 12 plans give 3D models, and every solid in them is
+closed. This found an old mistake: a wide polyline that holds the same point twice stopped the detection. It is fixed and
+has a test. The other files are mostly tests of single objects, where there are no walls to find.
+
+Known limits:
+
+- Curved walls are still only reported.
+- For one plan the suggested unit is wrong. As with every doubtful unit, the app asks before it goes on.
+- Glass walls that are drawn only as window frames in a row are not found, and nor are outer walls thicker than 65 cm.
+- If a wall is drawn with its lining, the lining is sometimes taken for the wall.
+- Partitions between toilets are missed, and walls can appear around lifts.
+- A title block, a legend or a second drawing beside the plan is read as part of it.
+- These rules were written while looking at the 12 plans, so other drawings will show other gaps. Plans of students and
+  architects are still the most useful thing to add.
 
 ## Phase 5: Export
 
@@ -419,8 +475,9 @@ predict the result on a student's drawing.
 
 ### Not verified
 
-- **No real student or office plans.** This is the most useful thing to add. A handful is enough to start:
-  correcting their plans by hand gives the answers to measure against.
+- **No plans of students, and no corrected ones.** Twelve drawings of others were tried in
+  [Phase 6](#better-recognition), but without the right answers to compare with. A handful is enough to start:
+  correcting such plans by hand gives the answers to measure against.
 - **The AI service was only tested against a stand-in.** No request has been sent to DeepSeek, so the
   quality of its answers is unknown.
 - Nothing has been deployed, and only Chromium was tested. The phone layout was tested in a small window,

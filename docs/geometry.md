@@ -97,7 +97,8 @@ drawing, and converts back at the end. The same drawing always gives the same re
 4. **Joints.** Wall ends move along their own line to the centre line of the wall they touch, so walls
    share exact points. A wall that stops short of the next one by more than the tolerance is left as it
    is and reported.
-5. **Columns and room names** (`elements.py`), from their layers and shapes.
+5. **Columns and room names** (`elements.py`), from their layers and shapes. Empty squares only count as columns when at
+   least four equal ones stand in rows. Names on two lines are joined, and tags of devices are left out.
 6. **Stairs** (`stairs.py`), see [below](#stairs).
 7. **Furniture and sanitary fixtures** (`furniture.py`), see [below](#furniture).
 
@@ -131,6 +132,8 @@ Only what is on a layer, or in a block, for furniture or fixtures is looked at.
    1 m deep.
 2. **Kind.** From words in six languages in the name of the block, or else of the layer. "Bedside table" is a table, and
    "TABLE_6CHAIRS" a table with chairs around it. Without such a word it is "other". Carpets, lamps and plants are left out.
+   So are twenty or more unknown blocks on a layer called just "fixtures", which are lamps in most plans. The result
+   says so, and they come back when the user sets the meaning of the layer.
    Layers named "Table", "Lit" or "Bath" can also mean a schedule, lights or a bathroom, so the user is asked.
 3. **Outline.** The outer edge of its lines, without doors that are drawn open. Where the lines enclose nothing, it is the
    space that they take up, marked as uncertain.

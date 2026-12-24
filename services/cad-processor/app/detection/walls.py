@@ -8,7 +8,7 @@ to the centre line of the wall they touch, so that walls share the points where 
 import itertools
 import math
 from collections import defaultdict
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field
 
 import numpy as np
@@ -19,6 +19,9 @@ from app.detection.linework import Segment, Vec
 from app.detection.marks import Mark
 from app.detection.settings import DetectionSettings
 from app.detection.strips import SAME_WALL_MM, Frame, Interval, Strip, subtract, union
+
+#: Confidence in an opening that only lines along a gap in the wall speak for.
+_ONLY_LINES = 0.65
 
 
 @dataclass
@@ -46,6 +49,8 @@ class FoundWall:
     start: Vec = (0.0, 0.0)
     end: Vec = (0.0, 0.0)
     joined: list[bool] = field(default_factory=lambda: [False, False])
+    #: Ends that did not reach the next wall and were led on to it.
+    led: list[bool] = field(default_factory=lambda: [False, False])
     #: Something else ends on this wall.
     hosts: int = 0
 
@@ -79,6 +84,7 @@ class WallBuilder:
         self._segments = [
             item for item in segments if item.item.role in (None, "wall", "door", "window")
         ]
+        self._roles = {item.item.id: item.item.role for item in self._segments}
         lines = [(item.start, item.end) for item in self._segments]
         self._segment_tree = STRtree(shapely.linestrings(np.array(lines))) if lines else None
         self._mark_boxes = [_box(mark) for mark in marks]
@@ -91,8 +97,18 @@ class WallBuilder:
         for wall in walls:
             self._extend(wall)
         self._place_remaining(walls)
-        _join_ends(walls, self._columns)
+        _join_ends(walls, self._columns, self._is_clear)
         return walls
+
+    def _is_clear(self, start: Vec, end: Vec) -> bool:
+        """Whether no line of a wall crosses the way from one point to another."""
+        if self._segment_tree is None or math.dist(start, end) < 1.0:
+            return True
+        way = LineString([start, end])
+        return not any(
+            self._segments[index].item.role in (None, "wall")
+            for index in self._segment_tree.query(way, predicate="intersects").tolist()
+        )
 
     # --- Strips in line ---
 
@@ -156,6 +172,10 @@ class WallBuilder:
             if b - a < settings.min_opening:
                 continue
             opening = self._opening_at(wall, a, b)
+            doubtful = opening is None or opening.confidence <= _ONLY_LINES
+            if doubtful and self._face_runs_through(wall, a, b):
+                # Only the other face steps back or forward here, for a pier or a niche.
+                continue
             if opening is None:
                 # Both sides must be wall ends. Between two crossing walls lies a room or corridor.
                 free = a == low and b == high
@@ -218,9 +238,12 @@ class WallBuilder:
             found.evidence.append("It fills the gap in the wall like a window")
             return found
         panes = self._panes(wall, low, high)
+        if any(self._roles[source] == "door" for source in panes):
+            evidence = ["Lines on a layer for doors along the gap in the wall"]
+            return FoundOpening("door", low, high, 0.7, evidence, panes)
         if panes:
             evidence = ["Lines along the gap in the wall, as windows are drawn"]
-            return FoundOpening("window", low, high, 0.65, evidence, panes)
+            return FoundOpening("window", low, high, _ONLY_LINES, evidence, panes)
         leaves = self._panes(wall, low, high, least=0.3)
         if leaves:
             evidence = ["Short lines along the gap in the wall, as sliding doors are drawn"]
@@ -297,6 +320,30 @@ class WallBuilder:
                 parts.append((a, b))
         full = sum(b - a for a, b in union(parts)) >= 0.85 * (high - low)
         return list(dict.fromkeys(ids)) if full else []
+
+    def _face_runs_through(self, wall: FoundWall, low: float, high: float) -> bool:
+        """Whether the line of one face of the wall goes on, and nothing closes the wall."""
+        if self._segment_tree is None or not wall.thickness:
+            return False
+        if not self._is_clear(
+            wall.frame.point(low - 15.0, wall.rho), wall.frame.point(high + 15.0, wall.rho)
+        ):
+            return False
+        for side in (-1.0, 1.0):
+            rho = wall.rho + side * wall.thickness / 2.0
+            line = LineString([wall.frame.point(low, rho), wall.frame.point(high, rho)])
+            parts = []
+            for index in self._segment_tree.query(line.buffer(5.0), "intersects").tolist():
+                ends = [
+                    wall.frame.project(point)
+                    for point in (self._segments[index].start, self._segments[index].end)
+                ]
+                if max(abs(end[1] - rho) for end in ends) <= 5.0:
+                    a, b = sorted(end[0] for end in ends)
+                    parts.append((max(a, low), min(b, high)))
+            if sum(b - a for a, b in union(parts)) >= 0.98 * (high - low):
+                return True
+        return False
 
     def _extend(self, wall: FoundWall) -> None:
         """Adds a door or window that lies between the end of a wall and whatever comes next."""
@@ -482,20 +529,42 @@ def _opening(kind: str, low: float, high: float, confidence: float, marks: list[
 # --- Joints ---
 
 
-def _join_ends(walls: list[FoundWall], columns: Sequence[Polygon]) -> None:
+#: Ends that move to a corner can bring the corner within reach of the next end.
+_JOIN_PASSES = 4
+
+
+def _join_ends(
+    walls: list[FoundWall],
+    columns: Sequence[Polygon],
+    is_clear: Callable[[Vec, Vec], bool] = lambda _start, _end: False,
+) -> None:
     """Moves wall ends to the point where the centre lines cross."""
-    slack = 40.0
     for wall in walls:
         wall.start = wall.frame.point(wall.low, wall.rho)
         wall.end = wall.frame.point(wall.high, wall.rho)
     if not walls:
         return
+    for _ in range(_JOIN_PASSES):
+        if not _join_open_ends(walls, columns):
+            break
+    for _ in range(_JOIN_PASSES):
+        if not _run_on(walls, is_clear):
+            break
+        _join_open_ends(walls, columns)
+
+
+def _join_open_ends(walls: list[FoundWall], columns: Sequence[Polygon]) -> bool:
+    """Joins the ends that can be joined now. Returns whether there were any."""
+    slack = 40.0
+    before = sum(sum(wall.joined) for wall in walls)
     quads = [wall.quad(extend=slack) for wall in walls]
     tree = STRtree(quads)
     posts = STRtree(columns) if columns else None
     targets: dict[tuple[int, int], Vec] = {}
     for index, wall in enumerate(walls):
         for side, (s, point) in enumerate(((wall.low, wall.start), (wall.high, wall.end))):
+            if wall.joined[side]:
+                continue
             sign = -1.0 if side == 0 else 1.0
             half = wall.thickness / 2.0
             tip = LineString(
@@ -538,12 +607,85 @@ def _join_ends(walls: list[FoundWall], columns: Sequence[Polygon]) -> None:
                     targets[(index, side)] = wall.frame.point(inside, wall.rho)
                 wall.joined[side] = True
     for (index, side), point in targets.items():
-        if side == 0:
-            walls[index].start = point
-            walls[index].low = walls[index].frame.project(point)[0]
-        else:
-            walls[index].end = point
-            walls[index].high = walls[index].frame.project(point)[0]
+        _move_end(walls[index], side, point)
+    return sum(sum(wall.joined) for wall in walls) > before
+
+
+#: A wall can run on this far beyond the place where one of its faces stops.
+_RUN_ON = 1000.0
+#: The narrowest gap between two walls that can be meant.
+_SLIT = 200.0
+#: Furniture that stands between two walls is shorter than this.
+_LONG_ENOUGH = 3000.0
+
+
+def _run_on(walls: list[FoundWall], is_clear: Callable[[Vec, Vec], bool]) -> bool:
+    """Joins ends without a line across them: the wall goes on, only its faces do not match.
+
+    That happens in corners with a pier or a niche, and where walls of different thickness meet.
+    """
+    tree = STRtree([wall.quad(extend=_RUN_ON) for wall in walls])
+    found = False
+    for index, wall in enumerate(walls):
+        for side, s in enumerate((wall.low, wall.high)):
+            if wall.joined[side]:
+                continue
+            sign = -1.0 if side == 0 else 1.0
+            tip = wall.frame.point(s, wall.rho)
+            best = None
+            for other_index in tree.query(Point(tip).buffer(_RUN_ON), "intersects").tolist():
+                other = walls[other_index]
+                sine = abs(wall.frame.ux * other.frame.uy - wall.frame.uy * other.frame.ux)
+                if other_index == index or sine < 0.5:
+                    continue
+                crossing = _crossing(min(index, other_index), max(index, other_index), walls)
+                beyond = sign * (wall.frame.project(crossing)[0] - s)
+                along = other.frame.project(crossing)[0]
+                missing = max(other.low - along, along - other.high, 0.0)
+                if not -wall.thickness <= beyond <= _RUN_ON or missing > _RUN_ON:
+                    continue
+                if best is not None and beyond + missing >= best[0]:
+                    continue
+                # The near face of the other wall may be drawn through.
+                face = other.thickness / (2.0 * sine) + 5.0
+                stop = wall.frame.point(s + sign * max(beyond - face, 1.0), wall.rho)
+                start = wall.frame.point(s - sign * 15.0, wall.rho)
+                if not is_clear(start, stop) and not (
+                    # Nobody builds a slit like this. The line of a layer or a lining is between.
+                    beyond - face <= _SLIT
+                    and (wall.joined[1 - side] or wall.length >= _LONG_ENOUGH)
+                ):
+                    continue
+                if missing:
+                    end = other.low if along < other.low else other.high
+                    step = 1.0 if along > end else -1.0
+                    near = other.frame.point(end - step * 15.0, other.rho)
+                    rest = max(missing - wall.thickness / (2.0 * sine) - 5.0, 1.0)
+                    if not is_clear(near, other.frame.point(end + step * rest, other.rho)):
+                        continue
+                best = (beyond + missing, crossing, other_index)
+            if best is None:
+                continue
+            _, crossing, other_index = best
+            other = walls[other_index]
+            _move_end(wall, side, crossing)
+            wall.led[side] = True
+            other.hosts += 1
+            along = other.frame.project(crossing)[0]
+            if along < other.low and not other.joined[0]:
+                _move_end(other, 0, crossing)
+            elif along > other.high and not other.joined[1]:
+                _move_end(other, 1, crossing)
+            found = True
+    return found
+
+
+def _move_end(wall: FoundWall, side: int, point: Vec) -> None:
+    wall.joined[side] = True
+    if side == 0:
+        wall.start, wall.low = point, wall.frame.project(point)[0]
+    else:
+        wall.end, wall.high = point, wall.frame.project(point)[0]
 
 
 def _crossing(first: int, second: int, walls: list[FoundWall]) -> Vec:

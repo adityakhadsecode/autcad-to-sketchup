@@ -6,6 +6,7 @@ limit.
 """
 
 import itertools
+import logging
 import math
 from collections import Counter
 from collections.abc import Callable, Iterable
@@ -24,6 +25,8 @@ from app.geometry import curves
 from app.geometry.entities import entity_extents
 from app.parsers.layers import LayerTable, aci_hex, rgb_hex
 from app.schemas import ir
+
+logger = logging.getLogger("cad_processor")
 
 FLATTENING_RATIO = 0.001
 MAX_BLOCK_DEPTH = 32
@@ -155,10 +158,20 @@ class Extractor:
 
     def run(self) -> Extraction:
         modelspace = self._doc.modelspace()
+        self._flatten_scales()
         for entity in modelspace:
             self.result.source_counts[entity.dxftype()] += 1
         self._emit_all(modelspace, _Context())
         return self.result
+
+    def _flatten_scales(self) -> None:
+        """Some programs give flat blocks a height scale of zero, which cannot be calculated with.
+
+        The height does not matter in a plan.
+        """
+        for entity in self._doc.entitydb.values():
+            if entity.dxftype() == "INSERT" and abs(entity.dxf.get("zscale", 1.0)) < 1e-9:
+                entity.dxf.zscale = 1.0
 
     # --- Traversal ---
 
@@ -191,6 +204,7 @@ class Extractor:
 
         base = self._base(entity, context)
         self._elevation = 0.0
+        before = len(self.result.entities), len(self.result.elevated)
         try:
             if kind == "INSERT":
                 return self._insert(entity, base, context)
@@ -207,6 +221,14 @@ class Extractor:
             return False
         except EmptyText:
             self.result.skipped["(empty text)"] += 1
+            return False
+        except (ProcessingError, MemoryError):
+            raise
+        except Exception:
+            # One object that breaks the rules must not cost the user the whole drawing.
+            logger.warning("Could not convert a %s", kind, exc_info=True)
+            del self.result.entities[before[0] :], self.result.elevated[before[1] :]
+            self.result.invalid.append((kind, self._any_point(entity)))
             return False
         return self._expand_unknown(entity, kind, context)
 

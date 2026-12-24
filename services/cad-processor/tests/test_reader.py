@@ -51,6 +51,19 @@ def test_binary_dxf(new_doc, tmp_path):
     assert parse_drawing(path).entities[0].end == (5000, 0)
 
 
+def test_decimal_commas_are_read_as_decimals(tmp_path):
+    """Cut off at the comma, the drawing would be wrong by up to a whole unit, without a word."""
+    path = tmp_path / "comma.dxf"
+    text = "0\nTEXT\n8\nNOTES\n10\n1,5\n20\n-2,25\n40\n0,2\n1\n3,5\n"
+    content = MINIMAL.replace("5000.0", " 4,2857142857\t").replace("0\nENDSEC", text + "0\nENDSEC")
+    path.write_text(content.replace("\n", "\r\n"), newline="")
+    line, label = parse_drawing(path).entities
+    assert line.end == (4.2857142857, 0)
+    assert (label.position, label.height) == ((1.5, -2.25), 0.2)
+    # In a text, a comma is a comma.
+    assert label.text == "3,5"
+
+
 def test_truncated_file_is_recovered_and_says_so(tmp_path):
     content = (SAMPLES / "apartment.dxf").read_bytes()
     path = tmp_path / "truncated.dxf"

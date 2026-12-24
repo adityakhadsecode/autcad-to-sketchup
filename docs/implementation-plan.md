@@ -67,7 +67,8 @@ One feature at a time, each finished with tests and documentation before the nex
 2. **Materials** (done): assign them to elements, show them in 3D, and write them into the exported files.
 3. **Roofs** (done): flat, one slope, gable and hip over any outline. Chosen in the plan, built in 3D and exported.
 4. **Furniture** (done): outline, kind and front found in the drawing, corrected in the plan, built in 3D as simple forms.
-5. **More elements and better recognition**, such as curved walls. Worth most with real drawings to measure on.
+5. **Better recognition** (done for a first set of [12 real plans](progress.md#better-recognition)): corners, doors, columns,
+   room names, units. Curved walls are still open.
 6. **AI-assisted editing** (done): the AI proposes changes to the plan, which are checked
    like those of a person. It picks elements and kinds of changes, and never a size.
 7. **DWG**: waits for a decision about the licence, see the risks below.
@@ -76,7 +77,7 @@ One feature at a time, each finished with tests and documentation before the nex
 
 | Risk | Impact | Response |
 |---|---|---|
-| Real drawings are messy: walls as loose lines, everything on layer 0 | Detection quality is only known for generated plans | Collect 10–20 real student plans and measure against them. This matters more than any algorithm choice. Until then, everything uncertain is shown for checking and can be corrected |
+| Real drawings are messy: walls as loose lines, everything on layer 0 | Accuracy is only known for generated plans. On 12 real ones, many rooms still have to be closed by hand | Collect 10–20 real student plans and measure against them. This matters more than any algorithm choice. Until then, everything uncertain is shown for checking and can be corrected |
 | Units missing or wrong in the file | Model at the wrong scale | D7: flag it and ask |
 | AutoCAD Architecture objects (`AEC_*`) are proprietary and carry no readable geometry | Walls silently missing | Detected and reported with instructions to use `EXPORTTOAUTOCAD` |
 | **ODA File Converter licensing.** The [agreement for the free tools](https://www.opendesign.com/files/2025-09/ODA%20Community%20User%20Agreement%2009-2025.pdf) rules out using them as part of a commercial application. Use on the web is listed for the [Sustaining membership](https://www.opendesign.com/pricing), $7,500 in the first year and $4,500 after that (December 2026) | Blocks DWG as specified | Needs a decision, and a confirmation from ODA that a converter on a server is covered. Users can save as DXF meanwhile |

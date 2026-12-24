@@ -30,6 +30,8 @@ ELEMENT_ROLES = frozenset(
 )
 #: Blocks at least this large on both sides may hold a whole plan.
 PLAN_BLOCK_MM = 4000.0
+#: Shorter lines are points that were drawn twice.
+_SAME_POINT = 0.5
 
 
 @dataclass(frozen=True)
@@ -320,6 +322,9 @@ class _Context:
             if assignment.role in ELEMENT_ROLES and self.is_small(insert) and not own_layer:
                 role = assignment.role
                 break
+            if assignment.role == "room" and isinstance(entity, ir.Text) and self.is_small(insert):
+                role = "room"
+                break
         owner = self.outermost(chain[0].id) if chain else None
         return Item(entity.id, entity.layer, role, owner, self.innermost(entity.parent))
 
@@ -365,7 +370,7 @@ def _add(result: Linework, entity: ir.Entity, item: Item, scale: Scale) -> None:
 
 
 def _add_segment(result: Linework, start: Vec, end: Vec, item: Item) -> None:
-    if math.dist(start, end) > 0.5:
+    if math.dist(start, end) > _SAME_POINT:
         result.segments.append(Segment(start, end, item))
 
 
@@ -386,6 +391,8 @@ def _add_polyline(result: Linework, entity: ir.Polyline, item: Item, scale: Scal
             sweep = arc_sweep(start_angle, end_angle)
             result.arcs.append(ArcShape(center, radius, start_angle, sweep, item))
         elif wide and entity.width:
+            if math.dist(first, second) <= _SAME_POINT:
+                continue
             result.bands.append(Band(first, second, entity.width * mm, item))
         else:
             _add_segment(result, first, second, item)

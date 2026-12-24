@@ -214,6 +214,201 @@ def test_curved_walls_are_reported(new_doc, parse):
     assert math.hypot(*issue.location) == pytest.approx(3000, rel=0.1)
 
 
+# --- As others draw ---
+# Each of these comes from a real floor plan that was read wrongly.
+
+
+def ring(doc: Drawing, points, layer="A-WALL") -> None:
+    doc.modelspace().add_lwpolyline(points, close=True, dxfattribs={"layer": layer})
+
+
+def test_a_wide_polyline_can_hold_a_point_twice(new_doc, parse):
+    doc = new_doc()
+    points = [(0, 0), (4000, 0), *[(4000, 1200)] * 2, (4000, 3000), (0, 3000), (0, 0)]
+    doc.modelspace().add_lwpolyline(points, dxfattribs={"layer": "A-WALL", "const_width": 200})
+    result = found(parse(doc))
+    assert len(result.model.walls) == 4
+    assert len(result.resolution.rooms) == 1
+
+
+def test_a_pier_in_a_corner_does_not_open_the_room(new_doc, parse):
+    doc = new_doc()
+    box(doc, -200, -200, 5200, 4200)
+    # The pier takes 500 × 600 mm of the corner, so that no wall has two faces there.
+    ring(doc, [(0, 0), (5000, 0), (5000, 3400), (4500, 3400), (4500, 4000), (0, 4000)])
+    result = found(parse(doc))
+    assert len(result.resolution.rooms) == 1
+    assert result.model.openings == []
+
+
+def test_a_niche_is_not_an_opening(new_doc, parse):
+    doc = new_doc()
+    box(doc, -300, -300, 6300, 4300)
+    niche = [(2000, 0), (2000, -100), (3200, -100), (3200, 0)]
+    ring(doc, [(0, 0), *niche, (6000, 0), (6000, 4000), (0, 4000)])
+    result = found(parse(doc))
+    assert len(result.resolution.rooms) == 1
+    assert result.model.openings == []
+
+
+def test_a_wall_that_ends_short_of_the_next_one_stays_open(new_doc, parse):
+    doc = new_doc()
+    box(doc, -200, -200, 6200, 4200)
+    box(doc, 0, 0, 6000, 4000)
+    # The end of this wall is drawn with a line: the passage beside it is meant.
+    box(doc, 3000, 0, 3100, 3200)
+    result = found(parse(doc))
+    assert len(result.resolution.rooms) == 1
+
+
+@pytest.mark.parametrize("behind", [0, 40, 80])
+def test_a_leaf_can_begin_behind_the_hinge(new_doc, parse, behind):
+    doc = new_doc()
+    for left, right in ((-2000, 0), (900, 4000)):
+        box(doc, left, 0, right, 100)
+    swing(doc, (0, 100), 900, 0, 90, "0")
+    line(doc, (0, 100 - behind), (0, 1000), "0")
+    [door] = found(parse(doc)).model.openings
+    assert (door.kind, round(door.width), door.swing is not None) == ("door", 900, True)
+
+
+def test_a_leaf_with_a_thickness_is_not_a_wall(house, parse):
+    drawing = house(layer="0")
+    drawing.modelspace().query("LINE[layer=='A-DOOR']").first.destroy()
+    box(drawing, 1000, 0, 1050, 900, "0")
+    drawing.modelspace().query("ARC").first.dxf.layer = "0"
+    result = found(parse(drawing))
+    assert len(result.model.walls) == 4
+    assert [item.kind for item in result.model.openings] == ["door"]
+
+
+def test_empty_squares_in_rows_are_columns(house, parse):
+    drawing = house()
+    for x in range(8000, 27000, 6000):
+        for y in range(0, 13000, 6000):
+            box(drawing, x, y, x + 400, y + 400, "0")
+    columns = found(parse(drawing)).model.columns
+    assert len(columns) == 12
+    assert all("stand in rows" in item.source.evidence[0] for item in columns)
+
+
+@pytest.mark.parametrize(
+    "places",
+    [
+        # Chairs around a table, then lids of manholes that are in no line.
+        [(8000, 0), (8600, 0), (9200, 0), (8000, 1500), (8600, 1500), (9200, 1500)],
+        [(8000, 0), (13000, 4100), (19000, 1300), (22500, 9000), (27000, 5200)],
+    ],
+)
+def test_other_equal_squares_are_no_columns(house, parse, places):
+    drawing = house()
+    for x, y in places:
+        box(drawing, x, y, x + 400, y + 400, "0")
+    assert found(parse(drawing)).model.columns == []
+
+
+@pytest.mark.parametrize(
+    ("layer", "kind"), [("A-HEADER", "opening"), ("A-GARAGE-DOOR", "door"), ("0", "window")]
+)
+def test_the_layer_says_what_lines_along_a_gap_are(new_doc, parse, layer, kind):
+    doc = new_doc()
+    for left, right in ((-3000, 0), (2000, 5000)):
+        box(doc, left, 0, right, 200)
+    for y in (0, 200):
+        line(doc, (0, y), (2000, y), layer)
+    [opening] = found(parse(doc)).model.openings
+    assert (opening.kind, round(opening.width)) == (kind, 2000)
+
+
+def test_many_unknown_blocks_on_a_layer_for_fixtures_are_lamps(house, parse):
+    drawing = house()
+    block = drawing.blocks.new("LT-7")
+    block.add_lwpolyline([(0, 0), (600, 0), (600, 300), (0, 300)], close=True)
+    for index in range(24):
+        place = (6000 + 1500 * (index % 6), 1500 * (index // 6))
+        drawing.modelspace().add_blockref("LT-7", place, dxfattribs={"layer": "Fixtures"})
+    result = found(parse(drawing))
+    assert result.model.furniture == []
+    [issue] = result.report.issues
+    assert issue.code == "furniture_left_out"
+    assert "24 objects on “Fixtures” are probably lamps" in issue.message
+
+    roles = m.Roles(layers={"Fixtures": "fixture"})
+    result = found(parse(drawing), user_roles=roles)
+    assert len(result.model.furniture) == 24
+
+
+# --- Names of rooms ---
+
+
+def write(doc: Drawing, *lines, at=(500, 1500), height=150, layer="A-TEXT") -> None:
+    for index, text in enumerate(lines):
+        place = (at[0], at[1] - 1.6 * height * index)
+        item = doc.modelspace().add_text(text, height=height, dxfattribs={"layer": layer})
+        item.set_placement(place)
+
+
+def names(doc: Drawing, parse) -> list[str]:
+    return [room.name for room in found(parse(doc)).model.rooms]
+
+
+@pytest.fixture
+def nameless(house):
+    drawing = house()
+    drawing.modelspace().query("TEXT").first.destroy()
+    return drawing
+
+
+@pytest.mark.parametrize(
+    ("lines", "name"),
+    [
+        (["MASTER", "BEDROOM"], "MASTER BEDROOM"),
+        (["ROOM FOR", "GUESTS"], "ROOM FOR GUESTS"),
+        (["Wohn-", "zimmer"], "Wohnzimmer"),
+        (["KITCHEN", "+0.00"], "KITCHEN"),
+        (["LIVING", "h=2.60"], "LIVING"),
+        (["WALK-IN CLOSET"], "WALK-IN CLOSET"),
+        (["ATELIER"], "ATELIER"),
+    ],
+)
+def test_names_on_two_lines(nameless, parse, lines, name):
+    write(nameless, *lines)
+    assert names(nameless, parse) == [name]
+
+
+@pytest.mark.parametrize(
+    "text", ["KP2", "FLT-F1D", "GAS UNIT IN ATTIC", "AND WALL BETWEEN GARAGE AND", "SEE DETAIL"]
+)
+def test_devices_and_notes_are_no_names(nameless, parse, text):
+    write(nameless, text)
+    assert names(nameless, parse) == []
+
+
+def test_a_word_that_stands_everywhere_is_no_name(nameless, parse):
+    write(nameless, "DAC")
+    assert names(nameless, parse) == ["DAC"]
+    for index in range(4):
+        write(nameless, "DAC", at=(9000 + 3000 * index, 0))
+    assert names(nameless, parse) == []
+
+
+def test_the_number_of_a_room_is_its_name(nameless, parse):
+    nameless.modelspace().add_mtext("RM.\\P101", dxfattribs={"insert": (800, 1500)})
+    assert names(nameless, parse) == ["RM. 101"]
+
+
+def test_the_number_in_a_tag_of_a_room_is_its_name(nameless, parse):
+    write(nameless, "7", at=(2500, 500))
+    tag = nameless.blocks.new("Room tag")
+    tag.add_lwpolyline([(-300, -150), (300, -150), (300, 150), (-300, 150)], close=True)
+    tag.add_text("101", height=150)
+    nameless.modelspace().add_blockref("Room tag", (1500, 1500))
+    assert names(nameless, parse) == ["101"]
+
+
+# --- Doubts ---
+
+
 def test_a_door_away_from_any_wall_is_reported(house, parse):
     doc = house()
     swing(doc, (20_000, 0), 900, 0, 90)

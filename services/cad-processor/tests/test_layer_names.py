@@ -15,6 +15,25 @@ from app.detection.layer_names import classify_layer_name
         ("MUROS", "wall"),
         ("Wände", "wall"),
         ("floorplan.dwg|A-WALL", "wall"),
+        # A drawing that was attached and then bound. "xref" is the name of the file.
+        ("xref-House-08$0$A-WALL", "wall"),
+        ("site plan$1$Doors", "door"),
+        ("A-GRID-COLS", "grid"),
+        ("Ceiling grid", "grid"),
+        ("Light Fixtures", "services"),
+        ("E-LITE-FIXT", "services"),
+        ("Plumbing Fixtures", "fixture"),
+        ("Lightweight walls", "wall"),
+        ("Texture", "hatch"),
+        ("S-STEM-WALL", "structure"),
+        ("Foundation walls", "structure"),
+        ("Structural walls", None),
+        ("A-HEADER", "structure"),
+        ("A-CASE-1", "fixture"),
+        ("Bookcase", "furniture"),
+        ("System", None),
+        ("Room tag", "room"),
+        ("doorswindows", None),
         ("A-DOOR", "door"),
         ("Türen", "door"),
         ("A-GLAZ", "window"),
@@ -39,6 +58,7 @@ def test_hint(name, expected):
 
 def test_ambiguous_name_keeps_its_evidence():
     assert classify_layer_name("DOORS-WINDOWS") == (None, ["doors", "windows"])
+    assert classify_layer_name("doorswindows") == (None, ["doors", "windows"])
 
 
 @pytest.mark.parametrize(

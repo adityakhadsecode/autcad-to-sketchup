@@ -26,22 +26,23 @@ _VOCABULARY: dict[LayerCategory, str] = {
     "room": "room rooms space spaces area areas zone zones habitacion raum raeume locale ambiente",
     "furniture": "furniture furn furnishing furnishings mobiliario muebles mobilier meubles "
     "mobel moebel arredo arredi mobiliario movel moveis",
-    "fixture": "fixture fixtures fixt sanitary toilet toilets casework casw kitchen appliance "
+    "fixture": "fixture fixtures fixt sanitary toilet toilets casework casw case kitchen appliance "
     "appliances eqpm sanitarios sanitaire sanitar sanitaer sanitari",
     "slab": "slab slabs floor floors flor losa losas forjado dalle decke solaio laje",
     "roof": "roof roofs ceiling ceilings clng cubierta techo toit toiture dach tetto telhado",
-    "structure": "structure structural beam beams foundation footing fndn framing viga vigas "
+    "structure": "structure structural beam beams foundation foundations footing footings footer "
+    "footers fndn stem framing header headers lintel lintels viga vigas "
     "poutre poutres trager traeger trave travi",
-    "services": "electrical elec elect lighting lite power plumbing plumb pipe pipes hvac duct "
-    "ducts mechanical mech fire sprinkler",
+    "services": "electrical elec elect light lights lighting lite luminaire luminaires "
+    "power plumbing plumb pipe pipes hvac duct ducts mechanical mech fire sprinkler",
     "grid": "grid grids gridline gridlines axis axes centerline centreline cntr ejes achse achsen "
     "assi eixo eixos",
     "dimension": "dimension dimensions dim dims dimn dimensioning cota cotas cotation cote cotes "
     "quote quota bemassung masse defpoints",
     "text": "text texts txt anno annotation annotations note notes label labels iden tag tags "
     "texto textos texte beschriftung testo testi legend leader symbol symbols",
-    "hatch": "hatch hatches hatching patt pattern poche fill sombreado hachure hachures "
-    "schraffur tratteggio campitura",
+    "hatch": "hatch hatches hatching patt pattern poche fill texture textures sombreado "
+    "hachure hachures schraffur tratteggio campitura",
     "site": "site landscape garden road roads parking tree trees topo contour contours property "
     "boundary vegetation",
     "sheet": "sheet border titleblock title frame ttlb viewport viewports vport vports xref nplt",
@@ -121,7 +122,16 @@ _UNCLEAR_LAYERS = frozenset({"table", "tables", "lit", "lits", "bath"})
 _LAYER_OBJECTS_INDEX = _index(
     {"furniture": _join(_FURNITURE), "fixture": _join(_FIXTURES)}, without=_UNCLEAR_LAYERS
 )
-_GENERIC = frozenset({"area", "areas", "zone", "zones", "scale", "masse", "frame", "cote"})
+#: Pipes are services, but plumbing fixtures are what stands in a bathroom.
+_PLUMBING = frozenset({"plumbing", "plumb"})
+_BATHROOM = frozenset({"fixture", "services"})
+_GENERIC = frozenset({"area", "areas", "zone", "zones", "scale", "masse", "frame", "cote", "light"})
+_GENERIC |= {"case", "stem", "header", "headers"}
+#: The walls below the ground are drawn in the plan too, but the rooms do not end at them.
+_BELOW = frozenset({"foundation", "foundations", "footing", "footings", "footer", "footers"})
+_BELOW |= {"fndn", "stem"}
+#: A layer called just this holds toilets and basins, or lamps.
+_FIXTURE = frozenset({"fixture", "fixtures", "fixt"})
 
 
 def without_accents(text: str) -> str:
@@ -131,26 +141,44 @@ def without_accents(text: str) -> str:
 
 def _tokens(name: str) -> list[str]:
     plain = without_accents(name)
-    # An xref layer is named "file|layer"; the file name says nothing about the layer.
-    plain = plain.rsplit("|", 1)[-1]
+    # A layer of another file is named "file|layer", or "file$0$layer" once that file is bound.
+    # The file name says nothing about the layer.
+    plain = re.split(r"\||\$\d+\$", plain)[-1]
     plain = re.sub(r"(?<=[a-z])(?=[A-Z])", " ", plain)
     return re.findall(r"[a-z]+", plain.lower())
 
 
-def _match[Meaning: str](token: str, index: tuple[dict[str, Meaning], list[str]]):
+def _match[Meaning: str](
+    token: str, index: tuple[dict[str, Meaning], list[str]]
+) -> list[tuple[Meaning, str]]:
+    """What a token means. Words written together can mean two things, as in DOORSWINDOWS."""
     by_word, long_words = index
     if token in by_word:
-        return by_word[token], token
-    for word in long_words:
-        if word not in _GENERIC and (token.startswith(word) or token.endswith(word)):
-            return by_word[word], word
-    return None
+        return [(by_word[token], token)]
+    words = [word for word in long_words if word not in _GENERIC]
+    first = next((word for word in words if token.startswith(word)), None)
+    last = next((word for word in words if token.endswith(word)), None)
+    if first and last and len(first) + len(last) > len(token):
+        first, last = max(first, last, key=len), None
+    return [(by_word[word], word) for word in (first, last) if word]
+
+
+#: Two things together that mean one of them: a grid of columns is a grid, a light fixture a light.
+_TOGETHER: dict[frozenset[LayerCategory], LayerCategory] = {
+    frozenset({"grid", "column"}): "grid",
+    frozenset({"grid", "roof"}): "grid",
+    frozenset({"grid", "structure"}): "grid",
+    frozenset({"fixture", "services"}): "services",
+}
 
 
 def _classify(name: str, index) -> tuple[LayerCategory | None, list[str]]:
-    matches = [match for token in _tokens(name) if (match := _match(token, index))]
+    matches = [match for token in _tokens(name) for match in _match(token, index)]
     evidence = list(dict.fromkeys(word for _, word in matches))
     categories = list(dict.fromkeys(category for category, _ in matches))
+    if set(categories) == {"room", "text"}:
+        # A room tag holds the name or the number of a room.
+        return "room", evidence
     for category in _REPRESENTATION:
         if category in categories:
             return category, evidence
@@ -159,7 +187,11 @@ def _classify(name: str, index) -> tuple[LayerCategory | None, list[str]]:
         categories.remove("slab")
     if len(categories) == 1:
         return categories[0], evidence
-    return None, evidence
+    if categories and _PLUMBING.intersection(evidence) and set(categories) <= _BATHROOM:
+        return "fixture", evidence
+    if set(categories) == {"wall", "structure"} and _BELOW.intersection(evidence):
+        return "structure", evidence
+    return _TOGETHER.get(frozenset(categories)), evidence
 
 
 def classify_layer_name(name: str) -> tuple[LayerCategory | None, list[str]]:
@@ -167,6 +199,12 @@ def classify_layer_name(name: str) -> tuple[LayerCategory | None, list[str]]:
     category, evidence = _classify(name, _LAYER_INDEX)
     # Some drawings have a layer for each kind of thing, such as "Beds".
     return (category, evidence) if evidence else _classify(name, _LAYER_OBJECTS_INDEX)
+
+
+def is_any_fixture(layer: str) -> bool:
+    """Whether the name of a layer says "fixtures" and nothing more: of a bathroom, or lamps."""
+    category, evidence = classify_layer_name(layer)
+    return category == "fixture" and _FIXTURE.issuperset(evidence)
 
 
 def classify_block_name(name: str) -> LayerCategory | None:
@@ -179,6 +217,6 @@ def furniture_words(name: str) -> list[FurnitureKind | Literal["nothing"]]:
     `nothing`: something that is not worth a solid, such as a carpet.
     """
     for index in (_FURNITURE_INDEX, _WEAK_INDEX):
-        if found := [match[0] for token in _tokens(name) if (match := _match(token, index))]:
+        if found := [kind for token in _tokens(name) for kind, _ in _match(token, index)]:
             return found
     return []

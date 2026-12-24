@@ -49,6 +49,36 @@ def test_old_style_polyline_with_bulge(new_doc, parse):
     assert polyline.bulges == [1.0, 0.0]
 
 
+def test_flat_blocks_without_height_scale(new_doc, parse):
+    """Some programs write a height scale of zero. In a plan, the height does not matter."""
+    doc = new_doc()
+    doc.blocks.new("LEAF").add_line((0, 0), (900, 0))
+    flat = {"xscale": 2, "yscale": 2, "zscale": 0}
+    doc.blocks.new("DOOR").add_blockref("LEAF", (0, 100), dxfattribs=flat)
+    doc.modelspace().add_blockref("DOOR", (1000, 0), dxfattribs=flat)
+    drawing = parse(doc)
+    assert by_type(drawing, "line")[0].end == pytest.approx((1000 + 4 * 900, 200))
+    assert issue(drawing, "invalid_geometry") is None
+
+
+def test_object_that_cannot_be_converted_does_not_stop_the_file(new_doc, parse, monkeypatch):
+    """Files come from many programs, and each finds its own way to break the rules."""
+
+    def broken(*_args):
+        raise ValueError("not what the file promised")
+
+    monkeypatch.setattr("app.parsers.extract.Extractor._circle", broken)
+    doc = new_doc()
+    block = doc.blocks.new("LAMP")
+    block.add_circle((0, 0), 50)
+    block.add_line((0, 0), (50, 0))
+    doc.modelspace().add_blockref("LAMP", (100, 0))
+    drawing = parse(doc)
+    assert [entity.type for entity in drawing.entities] == ["insert", "line"]
+    assert drawing.entities[0].child_count == 1
+    assert issue(drawing, "invalid_geometry") is not None
+
+
 def test_insert_is_kept_and_expanded(new_doc, parse):
     doc = new_doc()
     block = doc.blocks.new("DOOR", base_point=(10, 0))
