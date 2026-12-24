@@ -251,6 +251,20 @@ A suggestion belongs to one revision of the plan, and the answer is 409 when tha
 ten times a minute, because every question costs money. That does not stop somebody who starts new guest sessions all the
 time, so a public site with a key needs real accounts first (D8).
 
+### D27. A curved wall is one wall with one more number
+The centre line of a wall is straight or an arc of up to half a circle. The arc is one number, `bulge`, as in DXF: the
+tangent of a quarter of its angle, positive for counter-clockwise. The ends stay what they are, so joints, moving and
+saving work as before, and plans from before have the value 0. A list of short straight walls would have needed no
+change to the model, but then a person would edit thirty walls, and a window could not be wider than one of them.
+Places on a curved wall are measured along its centre line.
+
+Files for SketchUp hold flat faces only. So the footprint has corners on the exact curve, close enough that it is never
+more than 2 mm beside it. Everything after that, such as solids, openings and exports, only sees corners. What is
+measured, shown and edited is the exact arc. The formulas are in two places that have to agree: `axis.py` in the
+processor and `arc.ts` in the shared package, for the browser and the Worker.
+
+Ellipses and free curves are not walls of one arc. They are read as several arcs where that fits.
+
 ## Trust boundaries
 
 1. **Browser → Worker.** Session cookie, Origin check on writes, Zod-validated bodies, ownership check

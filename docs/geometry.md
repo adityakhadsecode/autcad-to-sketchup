@@ -90,7 +90,7 @@ drawing, and converts back at the end. The same drawing always gives the same re
    are a candidate; a common distance, length, hatching and nothing in between speak for it. Without a
    layer named after walls, all unexplained lines take part, and the result is marked as uncertain. Closed
    outlines, hatches, wide polylines, cavity walls and plaster lines are handled, and a layer of single
-   lines gives walls without a thickness.
+   lines gives walls without a thickness. [Curved walls](#curved-walls) follow the same rules.
 3. **Openings** (`marks.py`, `walls.py`). Strips in line are one wall when the gap is explained by a
    crossing wall, column, door swing, block, or window lines. A gap that nothing explains becomes an open
    passage with low confidence.
@@ -104,6 +104,20 @@ drawing, and converts back at the end. The same drawing always gives the same re
 
 Every element keeps the IDs of the entities it was read from, a confidence and its reasons in words.
 Below 0.7 it is shown as "to check".
+
+### Curved walls
+
+Seen from their centre, arcs around the same centre are parallel lines. So `circles.py` measures along the circle and
+across it, and the rules for straight walls also find curved ones, with their doors and windows.
+
+1. **Circles.** Arcs whose distance from a common centre is the same all along are sorted by that centre. This compares
+   the arcs themselves, because the centre of a flat arc moves a long way when its ends move by a millimetre.
+2. **Curves drawn as short lines.** At least four lines on one circle that turn by 4° or more together, each corner by no
+   more than 23°. Fewer or sharper corners are a bay window or a polygon, and stay straight.
+3. **Joints.** The ends move along the circle to the centre line of the wall that they touch.
+4. **One wall turns by half a circle at most.** A full circle becomes three walls of 120°.
+
+A swing of a door is not a wall, and a curve on a wall layer that cannot be read as one is reported with its place.
 
 ### Stairs
 
@@ -149,7 +163,8 @@ with the most are left out, and the report names them.
 |---|---|
 | Lengths and coordinates | Drawing units, in the coordinates of the drawing |
 | Wall | Centre line from `start` (A on screen) to `end` (B) |
-| Opening | `position` is the distance from the start of its wall to the middle of the opening |
+| Curved wall | `bulge` is the tangent of a quarter of the arc's angle, as in DXF. Positive: counter-clockwise from start to end. 0 is straight, 1 or −1 half a circle |
+| Opening | `position` is the distance from the start of its wall to the middle of the opening. In a curved wall, this and the width are measured along the centre line |
 | Door swing | Hinge at the start or end of the opening; opens to the left or right, seen from start to end |
 | Stair | Flights and the landings between them, in the order in which they are walked. A flight goes from the middle of its first line to the middle of its last one |
 | Steps of a flight | As many as it has lines: each line is a step up, and the last one leads onto the landing or the next floor |
@@ -165,6 +180,10 @@ clear area; whether a wall is external, from which side faces the outside; and w
 as an opening beyond the end of its wall. It also lists the heights that a 3D model still needs, with the
 elements that need them.
 
+Curves become flat pieces with their corners on the exact arc, at most 2 mm beside it and turning by at most 15° each.
+Two walls meet where their faces cross, also if one or both are curved. A wall that is thicker than its curve allows is
+pointed out.
+
 ### Measured quality
 
 `uv run python -m evaluation` in `services/cad-processor` generates random plans whose true walls are known,
@@ -173,7 +192,8 @@ fewer tricks than people do, so real drawings will score lower.
 
 `uv run python -m evaluation.stairs` does the same for stairs: five forms, seven ways to show the direction, five
 kinds of arrow, any angle and five units. `uv run python -m evaluation.furniture` does it for furniture: 12 kinds, drawn as
-blocks, with names that say nothing, nested, as polylines or as loose lines.
+blocks, with names that say nothing, nested, as polylines or as loose lines. `uv run python -m evaluation.curves` does it
+for curved walls in five kinds of buildings and nine styles.
 
 ## 3D models
 
@@ -223,6 +243,9 @@ rest follows from the outer walls (`roof.py`, `slopes.py`):
 5. *Walls.* Outer walls go up to the underside of the roof and stay one solid each, so there is no gap below a gable.
    Internal walls end at the storey height. A wall that is higher than the roof cuts through it, which gives a flat
    roof its parapet. A wall or column beyond the outer face ends below the overhang.
+
+Above a curved wall, a flat roof or a single slope follows the curve. Slopes on all sides turn in steps of up to 15°, and
+their edge stays within 30 mm of the curve. There is no gable above a curved wall.
 
 A roof without a pitch, a direction (one slope) or a thickness (flat) is left out, and the result says so.
 

@@ -132,3 +132,29 @@ test("bends a wall with the mouse and with numbers", async ({ page }, info) => {
   expect(rightWall(await stored(page)).bulge).toBe(0);
   expect((await stored(page)).openings).toHaveLength(11);
 });
+
+test("lets a dragged wall run on smoothly into its neighbours", async ({ page }, info) => {
+  await createProject(page, "pavilion");
+  await planReady(page);
+  const at = await locator(page);
+  // The round corner, made flatter first. Its middle moves along this diagonal.
+  const diagonal = (along: number): [number, number] => at(750 - along * Math.SQRT1_2, 5250 + along * Math.SQRT1_2);
+  await page.mouse.click(...diagonal(1500 - 1500 * Math.SQRT1_2));
+  await enter(page, "Curve", "300");
+  /** The handle is inside, 20 pixels from the face, which is 100 mm from the middle. */
+  const handle = (along: number): [number, number] => {
+    const [x, y] = diagonal(along);
+    return [x + 20 * Math.SQRT1_2, y + 20 * Math.SQRT1_2];
+  };
+  await page.mouse.move(...handle(200));
+  await page.mouse.down();
+  await page.mouse.move(...handle(260), { steps: 4 });
+  // A quarter of a circle would be at 339.
+  await page.mouse.move(...handle(315), { steps: 4 });
+  await page.mouse.up();
+  await page.screenshot({ path: info.outputPath("smooth.png") });
+  await expect(field(page, "Radius")).toHaveValue("1500");
+  const quarters = (await stored(page)).walls.filter(({ bulge }) => Math.abs(bulge - Math.tan(Math.PI / 8)) < 1e-9);
+  // The bath has the same form.
+  expect(quarters).toHaveLength(2);
+});

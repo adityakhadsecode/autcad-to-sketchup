@@ -26,7 +26,8 @@ pnpm dev
 After pulling changes, run `pnpm run bootstrap` again: it also updates the local database.
 
 Open http://localhost:3000 and upload one of the files in [`samples/`](samples): `apartment.dxf` is a
-clean plan, `house.dxf` has a stair, and `messy.dxf` has no unit and one of each common drafting problem.
+clean plan, `house.dxf` has a stair, `pavilion.dxf` has curved walls, and `messy.dxf` has no unit and one of each
+common drafting problem.
 
 `pnpm dev` starts the web app (3000), the Worker with a local database, storage and queue (8787), and
 the CAD processor (8000).

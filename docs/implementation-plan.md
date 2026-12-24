@@ -68,7 +68,7 @@ One feature at a time, each finished with tests and documentation before the nex
 3. **Roofs** (done): flat, one slope, gable and hip over any outline. Chosen in the plan, built in 3D and exported.
 4. **Furniture** (done): outline, kind and front found in the drawing, corrected in the plan, built in 3D as simple forms.
 5. **Better recognition** (done for a first set of [12 real plans](progress.md#better-recognition)): corners, doors, columns,
-   room names, units. Curved walls are still open.
+   room names, units. Then [curved walls](progress.md#curved-walls) (done): found, bent in the plan, built in 3D.
 6. **AI-assisted editing** (done): the AI proposes changes to the plan, which are checked
    like those of a person. It picks elements and kinds of changes, and never a size.
 7. **DWG**: waits for a decision about the licence, see the risks below.

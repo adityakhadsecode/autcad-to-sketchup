@@ -7,7 +7,7 @@
 | 3 3D generation | **Done on generated plans**, 24 December 2026. Not yet opened in SketchUp |
 | 4 3D viewer | **Done**, 24 December 2026. Materials moved to Phase 6 |
 | 5 Export | **Done except for the test in SketchUp itself**, 24 December 2026 |
-| 6 Advanced features, including DWG | **In progress.** Everything but DWG is done; curved walls are still only reported |
+| 6 Advanced features, including DWG | **In progress.** Everything but DWG is done |
 
 ## Phase 6: Advanced features
 
@@ -253,7 +253,7 @@ has a test. The other files are mostly tests of single objects, where there are 
 
 Known limits:
 
-- Curved walls are still only reported.
+- Curved walls were only reported at this point. They came [next](#curved-walls).
 - For one plan the suggested unit is wrong. As with every doubtful unit, the app asks before it goes on.
 - Glass walls that are drawn only as window frames in a row are not found, and nor are outer walls thicker than 65 cm.
 - If a wall is drawn with its lining, the lining is sometimes taken for the wall.
@@ -261,6 +261,49 @@ Known limits:
 - A title block, a legend or a second drawing beside the plan is read as part of it.
 - These rules were written while looking at the 12 plans, so other drawings will show other gaps. Plans of students and
   architects are still the most useful thing to add.
+
+### Curved walls
+
+- **Found in the drawing** with their doors and windows: drawn as arcs, as polylines with arcs, filled, as single lines, or
+  as many short lines. A curve on a wall layer that cannot be read as a wall is still reported with its place.
+- **Bent in the plan.** A selected wall has a handle beside its middle. Drag it, or enter how far the wall curves or its
+  radius. It snaps to straight, and to where it runs on into its neighbours without an edge. Doors and windows
+  stay in it, walls that end on it follow, and round corners move with the walls beside them.
+- **Built in 3D** as one closed solid with flat pieces, at most 2 mm beside the exact curve, with roofs, and in all three
+  file formats.
+- **Still one wall** with one thickness, height and material. Plans from before open unchanged.
+- `samples/pavilion.dxf` is a new sample with a round end, a round corner and a curved wall inside.
+
+| Check | Result |
+|---|---|
+| 450 generated drawings in nine styles that were not used for tuning (recall / precision) | Curved walls 99.6 / 100 %, their openings 99.8 / 99.3 %, rooms 99.2 / 100 %. Seven styles have no mistake at all |
+| The weakest style, plans that hold nothing but filled areas | Curved walls 98.8 / 100 %, openings 98.3 / 94.7 %, rooms 94.9 / 100 % |
+| Distance of the walls found from the true ones, in the same drawings | At most 0.2 mm where arcs are drawn, up to 9 mm where a curve is drawn as short lines |
+| 900 generated drawings with straight walls, compared with the version before | The same scores in all 18 styles |
+| The 12 real floor plans | Curved walls in two of them, 2 and 10, checked by eye: a round apse, and an oval hall, a round stair core and a curved front in a school |
+| `samples/pavilion.dxf` | All sizes exact. The volumes are what exact circles give, to 0.01 m³ |
+| The same model opened in Blender 4.2 | 8 closed objects, the same volume, place and size in all three formats |
+
+What the tests found, and what is fixed:
+
+- **A straight wall could lose a corner.** Where two walls run on in line, a difference in thickness of less than a
+  millionth of a millimetre, or a joint that was not exact, left a notch at the *other* end of the wall. No test had seen
+  it: a picture of the new sample showed it. It concerned straight walls as well, in 19 of 324 generated plans. Now it is
+  none, and there are tests for it.
+- Half a circle was read as two walls when rounding made it a hair more than half.
+
+Known limits:
+
+- One wall turns by half a circle at most. A full circle is three walls, and an apse that runs into a thick wall can be
+  read as two.
+- Very flat curves are the hard ones. Drawn as short lines, they stay straight pieces if they turn by less than 4° in all.
+  Given only as a filled area, they can be found in pieces, with false openings that are marked "to check".
+- The two faces must have the same centre. Arcs that are only roughly parallel are not read as a wall.
+- In the school, one short arc of the oval hall is missing, and the edge of the round stair was taken for a thin wall.
+  Round stairs themselves are not found.
+- Ellipses and free curves only become walls where several arcs fit them closely.
+- In SketchUp, the flat pieces could show as upright lines. That is part of the [test in SketchUp](sketchup-test.md).
+- The AI knows which walls are curved, but cannot bend one.
 
 ## Phase 5: Export
 
@@ -485,8 +528,7 @@ predict the result on a student's drawing.
 
 ### Known limits
 
-- Curved walls are not detected. They are reported where they are recognised, and can be drawn as straight
-  pieces.
+- Curved walls were not detected in this phase. They are since [Phase 6](#curved-walls).
 - One floor per file. Several plans side by side end up in one plan.
 - Stairs are only an outline, and a rectangular column can be moved but not resized: draw it again.
 - Undo ends when the page is closed. Only the current version of a plan is kept.

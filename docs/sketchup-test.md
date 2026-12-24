@@ -37,6 +37,11 @@ walls follow.
 export again. Expected: 10.0 × 8.5 × 5.67 m in total, one roof of 20.75 m³ that is a solid component without diagonal
 lines on its slopes, and two outer walls that go up to it in a point, each still one component.
 
+**Curved walls.** Repeat it with `samples/pavilion.dxf`: Storey 3000, Doors 2100, Window sills 900, Window tops 2100 and
+Floor slab 200. Expected: 10.2 × 6.2 × 3.2 m in total, seven walls and a floor, each a solid component, and the window in
+the round end is open. Please note whether the round walls look smooth or show an upright line every 20 cm or so. If
+they do, "Soften Edges" on the wall hides them, and we should do that in the file.
+
 **Furniture.** Go back to `samples/apartment.dxf`. Under Heights, enter Beds 550, Sofas 800, Toilets 780 and Other furniture
 740, and export again. Expected: five more components. A bed is 1800 × 2000 × 550 mm and 1.66 m³, the sofa
 2200 × 900 × 800 mm. The pillows of both beds are at the top, as seen in the plan. Each piece moves by itself.
