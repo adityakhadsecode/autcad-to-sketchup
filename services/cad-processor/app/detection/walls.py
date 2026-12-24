@@ -867,7 +867,8 @@ def _at_most_half_circles(wall: FoundWall) -> list[FoundWall]:
     if not isinstance(wall.frame, ArcFrame):
         return [wall]
     most = math.pi * wall.frame.radius
-    if wall.length <= most:
+    # Round ends are half circles, some of them a hair more.
+    if wall.length <= most + SAME_WALL_MM:
         return [wall]
     places = _cuts(wall, most)
     result = []

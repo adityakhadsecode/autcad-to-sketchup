@@ -5,7 +5,7 @@ import math
 
 import pytest
 import shapely
-from shapely import MultiPolygon, Polygon, box
+from shapely import MultiPolygon, Point, Polygon, box, unary_union
 
 from app.geometry.plan import resolve
 from app.schemas import model as m
@@ -155,6 +155,43 @@ def test_wall_in_line_with_a_thinner_one():
     shapes = footprints(resolve(model(walls)))
     assert_no_overlap(shapes.values())
     assert sum(shape.area for shape in shapes.values()) == pytest.approx(3000 * 400)
+
+
+@pytest.mark.parametrize("thinner", [0.0, 7e-13, -7e-13, 4e-10])
+@pytest.mark.parametrize("off", [0.0, 1e-13, -1e-13, 3e-10])
+def test_rounding_does_not_cost_a_wall_its_corners(thinner, off):
+    """Walls in line, read from a drawing: the second one is the same, but for the last digits."""
+    walls = [
+        wall("low", (0, 0), (3000, 0)),
+        wall("on", (3000, off), (7000, -off), 200.0 + thinner),
+        wall("right", (7000, -off), (7000, 4000)),
+        wall("left", (0, 4000), (0, 0)),
+    ]
+    for order in itertools.permutations(walls):
+        shapes = footprints(resolve(model(order)))
+        assert_no_overlap(shapes.values())
+        whole = unary_union(list(shapes.values()))
+        assert whole.area == pytest.approx(200 * (7200 + 2 * 3900), abs=1.0)
+        assert whole.contains(Point(-99, -99))
+        assert whole.contains(Point(7099, -99))
+
+
+@pytest.mark.parametrize("off", [0.0, 0.004, -0.004])
+def test_a_joint_with_faces_a_hair_out_of_order_keeps_the_other_corner(off):
+    """A thin wall runs on from a thick one, and has a corner at its other end."""
+    for thick, thin in ((200.0, 90.0), (90.0, 200.0), (200.0, 199.99)):
+        walls = [
+            wall("first", (0, 0), (3000, off), thick),
+            wall("second", (3000, off), (7000, 0), thin),
+            wall("up", (7000, 0), (7000, 4000), 300),
+        ]
+        for order in itertools.permutations(walls):
+            shapes = footprints(resolve(model(order)))
+            assert_no_overlap(shapes.values())
+            whole = unary_union(list(shapes.values()))
+            assert whole.contains(Point(7149, 1 - thin / 2))
+            truth = thick * 3000 + thin * 4000 + 300 * 4000
+            assert whole.area == pytest.approx(truth, abs=100.0)
 
 
 def test_hairline_cracks_do_not_open_a_room():

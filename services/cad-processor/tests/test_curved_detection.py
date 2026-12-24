@@ -4,10 +4,14 @@ import itertools
 import math
 
 import pytest
+import shapely
+from shapely import Polygon
 
 from app.detection.detect import detect
+from app.pipeline import parse_drawing
 from app.schemas import model as m
 from evaluation.curves import STYLES, run
+from tests.conftest import SAMPLES
 from tests.test_detection import box, line
 
 #: A half circle with a radius of 2 m to the middle of the wall, on a room of 6 × 4 m.
@@ -60,6 +64,52 @@ def test_a_room_with_a_round_end(new_doc, parse):
     # The flat pieces lie at most 2 mm beside the arc.
     [room] = result.resolution.rooms
     assert room.area == pytest.approx(area_of_the_room(), rel=0.002)
+
+
+@pytest.mark.parametrize("more", [0.0, 0.02, -0.02])
+def test_half_a_circle_is_one_wall_at_any_place(new_doc, parse, more):
+    """Also when rounding, or a drawing that is not exact, makes it a hair more."""
+    doc = new_doc()
+    places = [(index * 9000.0 + 17.3, index * 311.7, 2000.0 + index * 37.1) for index in range(30)]
+    for index, (x, y, radius) in enumerate(places):
+        first = index * 23.7
+        for face in (radius - 100.0, radius + 100.0):
+            arc(doc, face, first - more, first + 180.0 + more, (x, y))
+    walls = curved(found(parse(doc)))
+    assert len(walls) == len(places)
+    assert [abs(wall.bulge) for wall in walls] == pytest.approx([1.0] * len(places), abs=1e-3)
+
+
+def test_the_sample_pavilion():
+    """Its walls are drawn as closed outlines with arcs in them, between the doors and windows."""
+    result = found(parse_drawing(SAMPLES / "pavilion.dxf"))
+    assert (result.resolution.issues, result.report.issues) == ([], [])
+    walls = {wall.id: wall for wall in result.model.walls}
+    assert len(walls) == 7
+    corner = math.tan(math.pi / 8.0)
+    assert [(*wall.start, *wall.end, wall.bulge, wall.thickness) for wall in curved(result)] == [
+        pytest.approx((7000, 0, 7000, 6000, 1.0, 200), abs=1e-6),
+        pytest.approx((1500, 6000, 0, 4500, corner, 200), abs=1e-6),
+        pytest.approx((2200, 0, 0, 2200, corner, 100), abs=1e-6),
+    ]
+    places = [
+        (item.kind, item.position, item.width)
+        for item in result.model.openings
+        if walls[item.wall_id].bulge
+    ]
+    window = ("window", 1500 * math.pi, 3000 * math.radians(50))
+    door = ("door", 2200 * math.radians(35) + 400, 800)
+    assert [kind for kind, *_ in places] == ["window", "door"]
+    assert places[0][1:] == pytest.approx(window[1:], abs=0.1)
+    assert places[1][1:] == pytest.approx(door[1:], abs=0.1)
+    assert sorted(room.name for room in result.model.rooms) == ["BATH", "LOUNGE", "STUDIO"]
+    assert len(result.resolution.rooms) == 3
+    # Together, the walls and rooms fill the outline of the building, corners included.
+    solid = [Polygon(ring[0]) for item in result.resolution.walls for ring in item.footprint]
+    outside = shapely.union_all(solid).buffer(1.0).buffer(-1.0)
+    [shell] = [Polygon(part.exterior) for part in shapely.get_parts(outside)]
+    truth = 7100 * 6200 - 1600**2 * (1 - math.pi / 4) + math.pi * 3100**2 / 2
+    assert shell.area == pytest.approx(truth, rel=0.002)
 
 
 def test_a_door_and_a_window_in_a_curve(new_doc, parse):

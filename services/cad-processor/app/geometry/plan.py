@@ -35,6 +35,8 @@ MIN_ROOM_M2 = 0.4
 #: Corners sharper than this are cut off instead of running to a long point.
 MITRE_LIMIT = 4.0
 _PARALLEL = 1e-3
+#: Millimetres. Closer than this is only rounding.
+_SAME_PLACE = 1e-6
 
 
 @dataclass
@@ -122,7 +124,10 @@ def _joint_corners(node: Vec, ends: list[_End]) -> dict[_End, tuple[list[Vec], l
         else:
             corners[first][0].append(p)
             corners[second][1].append(q)
-            if turn < 0.0 or (abs(turn) <= _PARALLEL and first.half != second.half):
+            # Rounding leaves faces of walls in line a hair apart. A corner for that would make the
+            # outline cross itself.
+            wider = abs(turn) <= _PARALLEL and abs(first.half - second.half) > _SAME_PLACE
+            if (turn < 0.0 or wider) and math.dist(p, q) > _SAME_PLACE:
                 # Cut-off tip: the first wall also covers the triangle between both faces.
                 corners[first][0].insert(0, q)
     return corners
@@ -222,9 +227,25 @@ def _outlines(axes: Sequence[Axis], join: float) -> list[Polygon]:
                 *reversed(_between(axis, first[0], last[-1], axis.half)),
             ]
         )
-        # Very short walls between wide ones can fold over themselves.
-        outlines.append(outline if outline.is_valid and outline.area > 0 else axis.quad())
+        outlines.append(_without_folds(outline, 2.0 * axis.half * join) or axis.quad())
     return outlines
+
+
+def _without_folds(outline: Polygon, negligible: float) -> Polygon | None:
+    """An outline that does not cross itself, or None if more than a negligible area is lost.
+
+    Where walls in line are not equally thick, or a joint is not exact, corners can be a hair out of
+    order. Very short walls between wide ones can fold over themselves as a whole.
+    """
+    if outline.is_valid:
+        return outline if outline.area > 0.0 else None
+    parts = shapely.get_parts(
+        shapely.make_valid(outline, method="structure", keep_collapsed=False)
+    ).tolist()
+    parts = sorted((part for part in parts if part.area > 0.0), key=lambda part: -part.area)
+    if not parts or sum(part.area for part in parts[1:]) > negligible:
+        return None
+    return Polygon(parts[0].exterior)
 
 
 def _between(axis: Axis, first: Vec, last: Vec, across: float) -> list[Vec]:

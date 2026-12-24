@@ -3,8 +3,10 @@
 apartment.dxf  A clean plan in millimetres, layered the AIA way.
 messy.dxf      The same walls as loose lines, with no unit and one of each common drafting problem.
 house.dxf      The ground floor of a small house in metres, with a stair that turns around.
+pavilion.dxf   A small building with a round end, a round corner and a curved wall inside.
 """
 
+from math import asin, cos, degrees, dist, radians, sin, tan
 from pathlib import Path
 
 import ezdxf
@@ -339,9 +341,96 @@ def house() -> Drawing:
     return doc
 
 
+# The centre line of its outer walls, of 200 mm: from (0, 0) to (7000, 0), half a circle around
+# (7000, 3000) up to (7000, 6000), back to (1500, 6000), a quarter of a circle around (1500, 4500)
+# to (0, 4500), and down.
+ROUND_END, ROUND_CORNER, BATH = (7000, 3000), (1500, 4500), (0, 0)
+BATH_DOOR = (35, 35 + degrees(800 / 2200))
+
+
+def on_circle(center: tuple[float, float], radius: float, angle: float) -> tuple[float, float]:
+    return center[0] + radius * cos(radians(angle)), center[1] + radius * sin(radians(angle))
+
+
+def pavilion() -> Drawing:
+    doc = ezdxf.new("R2018", setup=True, units=4)
+    doc.header["$MEASUREMENT"] = 1
+    for name, color in {"A-WALL": 7, "A-DOOR": 30, "A-GLAZ": 4, "A-ANNO-TEXT": 2}.items():
+        doc.layers.add(name, color=color)
+    msp = doc.modelspace()
+
+    def outline(*parts: tuple) -> None:
+        """Corners, and arcs as (center, radius, first angle, last angle)."""
+        points = []
+        for part in parts:
+            if len(part) == 2:
+                points.append((*part, 0))
+                continue
+            center, radius, first, last = part
+            bulge = tan(radians(last - first) / 4)
+            points.append((*on_circle(center, radius, first), bulge))
+            points.append((*on_circle(center, radius, last), 0))
+        msp.add_lwpolyline(points, format="xyb", close=True, dxfattribs={"layer": "A-WALL"})
+
+    # The faces of the bath wall, of 100 mm, end at the inner faces of the outer walls.
+    outer, inner = degrees(asin(100 / 2250)), degrees(asin(100 / 2150))
+    low, high = BATH_DOOR
+    outline(
+        *((3300, -100), (-100, -100), (-100, 2800), (100, 2800)),
+        (BATH, 2250, 90 - outer, high),
+        (BATH, 2150, high, 90 - inner),
+        (100, 100),
+        (BATH, 2150, inner, low),
+        (BATH, 2250, low, outer),
+        (3300, 100),
+    )
+    outline(
+        (4200, -100),
+        (ROUND_END, 3100, -90, -25),
+        (ROUND_END, 2900, -25, -90),
+        *((5050, 100), (5050, 2500), (4950, 2500), (4950, 100), (4200, 100)),
+    )
+    outline(
+        (ROUND_END, 3100, 25, 90),
+        *((4100, 6100), (4100, 5900), (4950, 5900), (4950, 3400), (5050, 3400), (5050, 5900)),
+        (ROUND_END, 2900, 90, 25),
+    )
+    outline(
+        (2600, 6100),
+        (ROUND_CORNER, 1600, 90, 180),
+        *((-100, 4000), (100, 4000)),
+        (ROUND_CORNER, 1400, 180, 90),
+        (2600, 5900),
+    )
+
+    door, glass = {"layer": "A-DOOR"}, {"layer": "A-GLAZ"}
+    hinge, latch = (on_circle(BATH, 2250, angle) for angle in BATH_DOOR)
+    for center, width, angle, leaf in [
+        ((3300, 100), 900, 0, 90),
+        ((4950, 2500), 900, 90, 180),
+        (hinge, dist(hinge, latch), (low + high) / 2, (low + high) / 2),
+    ]:
+        msp.add_arc(center, width, angle, angle + 90, dxfattribs=door)
+        msp.add_line(center, on_circle(center, width, leaf), dxfattribs=door)
+    for left, bottom, right, top in [(2600, 5900, 4100, 6100), (-100, 2800, 100, 4000)]:
+        corners = [(left, bottom), (right, bottom), (right, top), (left, top)]
+        msp.add_lwpolyline(corners, close=True, dxfattribs=glass)
+    msp.add_line((2600, 6000), (4100, 6000), dxfattribs=glass)
+    msp.add_line((0, 2800), (0, 4000), dxfattribs=glass)
+    for radius in (2900, 3000, 3100):
+        msp.add_arc(ROUND_END, radius, -25, 25, dxfattribs=glass)
+
+    for text, x, y in [("BATH", 900, 900), ("STUDIO", 2900, 3600), ("LOUNGE", 7400, 3000)]:
+        msp.add_text(
+            text, height=220, dxfattribs={"layer": "A-ANNO-TEXT", "style": "OpenSans"}
+        ).set_placement((x, y), align=TextEntityAlignment.MIDDLE_CENTER)
+    return doc
+
+
 def main() -> None:
     SAMPLES.mkdir(exist_ok=True)
-    for name, build in (("apartment", apartment), ("messy", messy), ("house", house)):
+    samples = {"apartment": apartment, "messy": messy, "house": house, "pavilion": pavilion}
+    for name, build in samples.items():
         path = SAMPLES / f"{name}.dxf"
         build().saveas(path)
         print(path.relative_to(SAMPLES.parent), f"{path.stat().st_size / 1024:.0f} KB")
