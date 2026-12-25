@@ -28,7 +28,7 @@ If it is closed, the work starts again when the project is opened the next time.
 | Browser tests of the free setup, with Python in the browser and no other server than the Worker | 47 of 47 pass |
 | Same tests with the container, started by the Worker as in production | 47 of 47 pass |
 | All tests of the CAD engine with the library versions of the browser | 1,631 of 1,631 pass |
-| 3D models of the samples and of a floor of 40 flats, before and after the change of these versions | Identical |
+| Plans found in `apartment`, `messy`, `pavilion` and a floor of 40 flats, before and after the change of these versions | Identical |
 | `wrangler deploy --dry-run` for both setups | Accepts the settings, and builds the image of the container |
 
 Times in the free setup, with one user and Chromium on a small server (4 cores, no graphics card), from "Create project" to the finished plan:
