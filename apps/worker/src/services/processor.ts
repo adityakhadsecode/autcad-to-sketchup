@@ -20,6 +20,7 @@ import {
   solidSummarySchema,
 } from "@planform/shared";
 import type { z } from "zod";
+import { callProcessor } from "../container";
 import type { Env } from "../env";
 import { logError } from "../errors";
 
@@ -150,13 +151,14 @@ async function call(
   }
   let response: Response;
   try {
-    response = await fetch(new URL(path, env.CAD_PROCESSOR_URL), {
+    response = await callProcessor(env, path, {
       method: "POST",
       body,
       headers,
       signal: AbortSignal.timeout(timeout),
     });
-  } catch {
+  } catch (error) {
+    logError("the CAD processor could not be reached", error, { path });
     throw new ProcessorFailure(
       "processor_unavailable",
       "The drawing service could not be reached.",

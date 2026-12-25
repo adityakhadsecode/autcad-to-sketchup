@@ -10,6 +10,9 @@ export async function choose(page: Page, file: Parameters<ReturnType<Page["locat
   await page.getByLabel("Drawing file").setInputFiles(file);
 }
 
+/** The ID in the address of an open project. */
+export const projectId = (page: Page) => new URL(page.url()).searchParams.get("id")!;
+
 export async function createProject(page: Page, name: string) {
   await page.goto("/projects/new");
   await choose(page, sample(name));

@@ -73,6 +73,11 @@ One feature at a time, each finished with tests and documentation before the nex
    like those of a person. It picks elements and kinds of changes, and never a size.
 7. **DWG**: waits for a decision about the licence, see the risks below.
 
+## Launch
+
+Everything runs as [one Worker on Cloudflare](deploy.md), with guest sessions and limits for each network address. Before many
+people use it: accounts, deleting abandoned projects, and a page about data protection.
+
 ## Risks
 
 | Risk | Impact | Response |

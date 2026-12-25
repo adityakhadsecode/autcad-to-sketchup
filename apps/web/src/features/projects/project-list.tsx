@@ -8,6 +8,7 @@ import { Dialog } from "@/components/dialog";
 import { Icon, Spinner } from "@/components/icons";
 import { Notice } from "@/components/notice";
 import { formatDate, formatNumber } from "@/lib/format";
+import { projectPath } from "@/lib/paths";
 import { useDeleteProject, useProjects } from "@/lib/queries";
 import { StatusBadge } from "./status-badge";
 
@@ -72,7 +73,7 @@ export function ProjectList() {
               <td className="max-w-0 py-2.5 pr-4 sm:w-2/5">
                 {/* The link covers the row, so the whole row can be clicked. */}
                 <Link
-                  href={`/projects/${project.id}`}
+                  href={projectPath(project.id)}
                   className="block truncate font-medium after:absolute after:inset-0"
                 >
                   {project.name}

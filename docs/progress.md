@@ -8,6 +8,30 @@
 | 4 3D viewer | **Done**, 24 December 2026. Materials moved to Phase 6 |
 | 5 Export | **Done except for the test in SketchUp itself**, 24 December 2026 |
 | 6 Advanced features, including DWG | **In progress.** Everything but DWG is done |
+| Launch on Cloudflare | **Prepared**, 25 December 2026. Not deployed yet |
+
+## Launch
+
+- **One Worker** serves the web app, the API and the queue, and starts the CAD processor in a container when there is work
+  (D28). The steps for an empty Cloudflare account are in [Deployment](deploy.md).
+- **Limits for each network address and for the whole storage**, as there are no accounts yet (D8).
+- **Addresses changed**: a project is now at `/project?id=…`.
+
+| Check | Result |
+|---|---|
+| Browser tests with the processor in its container, started by the Worker as in production | 46 of 46 pass |
+| Same tests with the processor outside of the container | 46 of 46 pass |
+| `wrangler deploy --dry-run` | Accepts the settings and builds the image (91 MB) |
+| One processor core and 6 GB, as planned: a floor of 40 flats | Read in 1.8 s, walls found in 2.7 s |
+| The same: 240,000 objects, 41 MB, close to the limits | Read in 25 s. Two at once: 56 s each. The limit is 120 s |
+
+Not verified:
+
+- **Nothing runs on Cloudflare yet.** The checks above used Wrangler on one machine. How long the container takes to start there,
+  its replacement after an update, and the limits for each address could only be tested with stand-ins.
+- The app is not translated, and has no page about data protection or terms of use.
+
+Open before many people use it: accounts, and deleting projects of guests who do not come back.
 
 ## Phase 6: Advanced features
 
@@ -568,8 +592,7 @@ predict the result on a student's drawing.
 
 ### Known limits
 
-- Guest sessions only: clearing cookies loses access to projects. **Accounts and rate limiting are needed
-  before a public launch.**
+- Guest sessions only: clearing cookies loses access to projects. Accounts are needed before many people depend on it.
 - A replaced drawing stays in storage until its project is deleted. There is no automatic clean-up of
   abandoned guest projects.
 - Only model space is read. Paper-space layouts and external references are not.
@@ -583,7 +606,7 @@ predict the result on a student's drawing.
 ## Decisions needed
 
 1. Sign-in: which identity provider, and whether guests stay possible.
-2. Where to host the web app: OpenNext on Workers, or Vercel.
+2. Whether to use an own domain, and which.
 3. DWG: the licence of the ODA converter for a commercial service (see the
    [plan](implementation-plan.md#risks)).
 4. The product name.

@@ -3,6 +3,8 @@ import { app } from "./app";
 import type { Env } from "./env";
 import { consumeDeadLetters, consumeJobs } from "./queues/jobs";
 
+export { CadProcessor } from "./container";
+
 export default {
   fetch: app.fetch,
   async queue(batch, env) {

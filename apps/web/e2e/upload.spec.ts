@@ -1,6 +1,6 @@
 import { readFile } from "node:fs/promises";
 import { type Page, expect, test } from "@playwright/test";
-import { choose, createProject, planReady, sample } from "./support";
+import { choose, createProject, planReady, projectId, sample } from "./support";
 
 async function create(page: Page, name: string) {
   await createProject(page, name);
@@ -156,7 +156,7 @@ test("uploads a large drawing completely", async ({ page }) => {
   const content = Buffer.from(plan.slice(0, end) + filler + plan.slice(end));
   await create(page, "apartment");
   await planReady(page);
-  const id = page.url().split("/").at(-1);
+  const id = projectId(page);
   const response = await page.request.put(`/api/projects/${id}/drawing`, {
     headers: { "X-Filename": "large.dxf", "Content-Type": "application/octet-stream" },
     data: content,
@@ -193,7 +193,7 @@ test("keeps projects private to the browser that created them", async ({ page, b
   const visitor = await other.newPage();
   await visitor.goto(page.url());
   await expect(visitor.getByText("This project does not exist")).toBeVisible();
-  const id = page.url().split("/").at(-1);
+  const id = projectId(page);
   expect((await visitor.request.get(`/api/projects/${id}/drawing/source`)).status()).toBe(404);
   await other.close();
 });

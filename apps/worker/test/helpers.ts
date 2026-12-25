@@ -22,6 +22,8 @@ export const send = vi.fn<(message: JobMessage) => Promise<void>>(async () => {}
 export const env = {
   ...(workerEnv as unknown as TestEnv),
   JOBS: { send } as unknown as Queue<JobMessage>,
+  // Tests send everything from one address. The limit has its own tests.
+  WORK_LIMIT: { limit: async () => ({ success: true }) },
 } satisfies TestEnv;
 
 export const ORIGIN = "http://localhost:3000";

@@ -41,7 +41,8 @@ changes that you can accept or discard. To turn it on, add the key of a DeepSeek
 | Command | Runs |
 |---|---|
 | `pnpm test` | Unit and integration tests of all four packages |
-| `pnpm test:e2e` | Browser tests against all three services, a production build of the web app and a stand-in for the AI. Uses its own ports and data. Needs Chromium once: `pnpm --filter @planform/web exec playwright install chromium` |
+| `pnpm test:e2e` | Browser tests against the Worker with a production build of the web app, the CAD processor and a stand-in for the AI. Uses its own ports and data. Needs Chromium once: `pnpm --filter @planform/web exec playwright install chromium` |
+| `CONTAINER=1 pnpm test:e2e` | The same with the CAD processor in its container, as in production. Needs Docker |
 | `pnpm typecheck` | TypeScript, strict |
 | `pnpm lint` | ESLint and Ruff |
 | `pnpm schemas:generate` | Regenerates the JSON Schemas after a change in `packages/shared` |
@@ -51,6 +52,11 @@ changes that you can accept or discard. To turn it on, add the key of a DeepSeek
 | `uv run python -m evaluation.furniture` in the same folder | Measures how well furniture, its kind and its front are found |
 | `uv run python -m evaluation.roofs` in the same folder | Measures roofs of random forms on those plans |
 | `node evaluation/requests.mjs` in `apps/worker` | Measures how well the AI understands requests about a plan. The app must be running with a key for an AI service, and it costs a little money |
+
+## Deploy it
+
+Everything runs as one Worker in a Cloudflare account with the Workers Paid plan. [Deployment](docs/deploy.md) has the
+steps, the costs and what is missing before many people use it.
 
 ## Layout
 
@@ -67,6 +73,7 @@ changes that you can accept or discard. To turn it on, add the key of a DeepSeek
 - [Architecture](docs/architecture.md): components, decisions and trust boundaries
 - [API](docs/api.md): endpoints, errors and the processor contract
 - [Geometry](docs/geometry.md): the parsed document, detection, 3D models, conventions, tolerances and checks
+- [Deployment](docs/deploy.md): from an empty Cloudflare account to a running app
 - [Implementation plan](docs/implementation-plan.md): phases and risks
 - [SketchUp test](docs/sketchup-test.md): what a person with SketchUp should check
 - [Progress](docs/progress.md): what works, how it was verified, and what is open

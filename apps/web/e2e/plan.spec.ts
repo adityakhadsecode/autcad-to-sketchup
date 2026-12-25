@@ -1,6 +1,6 @@
 import type { BuildingModel } from "@planform/shared";
 import { type Page, expect, test } from "@playwright/test";
-import { createProject, locator, planReady } from "./support";
+import { createProject, locator, planReady, projectId } from "./support";
 
 /**
  * The sample apartment is 12 × 9 m with outer walls of 230 mm. The wall between the living room and the
@@ -23,7 +23,7 @@ const saved = (page: Page) => expect(page.getByText("Saved", { exact: true })).t
 
 async function storedModel(page: Page): Promise<BuildingModel> {
   await saved(page);
-  const id = page.url().split("/").at(-1);
+  const id = projectId(page);
   return (await (await page.request.get(`/api/projects/${id}/model`)).json()).model;
 }
 

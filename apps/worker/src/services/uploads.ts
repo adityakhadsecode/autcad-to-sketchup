@@ -2,6 +2,7 @@
 import { SIGNATURE_BYTES, detectSignature } from "@planform/shared";
 import type { Env } from "../env";
 import { ApiError } from "../errors";
+import { assertRoomFor } from "./limits";
 
 export const ACCEPTED_EXTENSIONS = [".dxf"];
 const MAX_FILENAME_LENGTH = 200;
@@ -58,6 +59,8 @@ export async function storeUpload(
       `The file is larger than the limit of ${Math.floor(limit / 1_048_576)} MB.`,
     );
   }
+
+  await assertRoomFor(env, size);
 
   const reader = request.body.getReader();
   const head = await readHead(reader);

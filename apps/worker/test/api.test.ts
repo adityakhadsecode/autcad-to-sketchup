@@ -1,7 +1,8 @@
 import { type Project, type ProjectListItem, projectListSchema, projectSchema } from "@planform/shared";
 import { beforeEach, describe, expect, it, vi } from "vitest";
+import { network } from "../src/services/limits";
 import { MAX_PROJECTS_PER_USER } from "../src/services/projects";
-import { Client, DXF, env, errorCode, lastJobId, send } from "./helpers";
+import { Client, DXF, ORIGIN, env, errorCode, lastJobId, send } from "./helpers";
 
 beforeEach(() => {
   send.mockReset().mockResolvedValue(undefined);
@@ -53,6 +54,87 @@ describe("sessions", () => {
       headers: { Origin: "https://evil.example" },
     });
     expect(response.status).toBe(403);
+  });
+
+  it("accepts writes from its own address, and from no other in production", async () => {
+    const client = await Client.create();
+    const create = (Origin: string) =>
+      client.request("POST", "/projects", {
+        body: '{"name":"x"}',
+        headers: { Origin },
+        env: { ...env, APP_ORIGINS: undefined, ENVIRONMENT: "production" },
+      });
+    expect((await create("http://api.test")).status).toBe(201);
+    expect((await create(ORIGIN)).status).toBe(403);
+  });
+});
+
+describe("limits", () => {
+  /** Lets each address through a number of times. */
+  function limited(times: number) {
+    const seen = new Map<string, number>();
+    const limit = vi.fn(async ({ key }: RateLimitOptions) => {
+      seen.set(key, (seen.get(key) ?? 0) + 1);
+      return { success: seen.get(key)! <= times };
+    });
+    return { limit, env: { ...env, WORK_LIMIT: { limit }, ENVIRONMENT: "production" } };
+  }
+
+  it("slows down an address that starts too much work", async () => {
+    const client = await Client.create();
+    const project = await client.createProject();
+    const from = (address: string, method: string, path: string, setup: ReturnType<typeof limited>) =>
+      client.request(method, path, {
+        body: method === "PUT" ? DXF : '{"user_roles":{"layers":{},"blocks":{}}}',
+        headers: { "CF-Connecting-IP": address, "X-Filename": "plan.dxf" },
+        env: setup.env,
+      });
+    for (const [method, path] of [
+      ["PUT", "drawing"],
+      ["POST", "drawing/parse"],
+      ["POST", "detection"],
+      ["POST", "solid"],
+    ] as const) {
+      const setup = limited(1);
+      const route = `/projects/${project.id}/${path}`;
+      expect((await from("192.0.2.1", method, route, setup)).status, path).not.toBe(429);
+      expect((await from("192.0.2.1", method, route, setup)).status, path).toBe(429);
+      expect((await from("192.0.2.2", method, route, setup)).status, path).not.toBe(429);
+    }
+  });
+
+  it("limits new sessions but not the renewal of one", async () => {
+    const setup = limited(1);
+    const headers = { "CF-Connecting-IP": "192.0.2.1" };
+    const client = new Client();
+    const response = await client.request("POST", "/session", { headers, env: setup.env });
+    client.cookie = response.headers.get("Set-Cookie")?.split(";")[0] ?? "";
+    expect((await client.request("POST", "/session", { headers, env: setup.env })).status).toBe(204);
+    const other = await new Client().request("POST", "/session", { headers, env: setup.env });
+    expect(await errorCode(other)).toBe("too_many_requests");
+  });
+
+  it("treats the IPv6 addresses of one connection as one", () => {
+    expect(network("192.0.2.1")).toBe("192.0.2.1");
+    expect(network("2001:db8:1:2:3:4:5:6")).toBe("2001:db8:1:2");
+    expect(network("2001:db8:1:2::9")).toBe("2001:db8:1:2");
+    expect(network("2001:db8::9")).toBe("2001:db8:0:0");
+    expect(network("::1")).toBe("0:0:0:0");
+  });
+
+  it("refuses drawings when the storage for all users is full, and stores nothing", async () => {
+    const client = await Client.create();
+    const project = await client.createProject();
+    const { stored } = (await env.DB.prepare("SELECT COALESCE(SUM(size_bytes), 0) AS stored FROM drawings").first<{ stored: number }>())!;
+    const upload = (room: number) =>
+      client.request("PUT", `/projects/${project.id}/drawing`, {
+        body: DXF,
+        headers: { "X-Filename": "plan.dxf" },
+        env: { ...env, MAX_STORED_BYTES: String(stored + room) },
+      });
+    expect(await errorCode(await upload(DXF.length - 1))).toBe("limit_reached");
+    expect((await env.FILES.list({ prefix: `projects/${project.id}` })).objects).toHaveLength(0);
+    expect((await upload(DXF.length)).status).toBe(202);
   });
 });
 

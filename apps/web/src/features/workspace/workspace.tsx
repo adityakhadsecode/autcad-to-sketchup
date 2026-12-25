@@ -2,7 +2,7 @@
 
 import type { Project } from "@planform/shared";
 import { useEffect, useState } from "react";
-import { Button, ButtonLink } from "@/components/button";
+import { Button } from "@/components/button";
 import { Dialog } from "@/components/dialog";
 import { Icon, Spinner } from "@/components/icons";
 import { Notice } from "@/components/notice";
@@ -13,6 +13,7 @@ import { ApiRequestError } from "@/lib/api";
 import { isActive, useDrawingIr, useProject } from "@/lib/queries";
 import { JobProgress } from "./job-progress";
 import { JobFailure } from "./job-failure";
+import { NoSuchProject } from "./no-such-project";
 import { ProjectName } from "./project-name";
 
 export function Workspace({ projectId }: { projectId: string }) {
@@ -31,13 +32,7 @@ export function Workspace({ projectId }: { projectId: string }) {
           {!error ? (
             <Loading>Opening project…</Loading>
           ) : error instanceof ApiRequestError && error.code === "not_found" ? (
-            <Notice
-              tone="error"
-              title="This project does not exist"
-              actions={<ButtonLink href="/">Go to projects</ButtonLink>}
-            >
-              It may have been deleted, or it was created in another browser.
-            </Notice>
+            <NoSuchProject />
           ) : (
             <Notice
               tone="error"

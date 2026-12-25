@@ -7,6 +7,7 @@ import { getCookie, setCookie } from "hono/cookie";
 import { createMiddleware } from "hono/factory";
 import type { AppContext, Env } from "../env";
 import { ApiError } from "../errors";
+import { limitWork } from "./limits";
 
 export const SESSION_COOKIE = "planform_session";
 const SESSION_DAYS = 180;
@@ -35,6 +36,7 @@ export async function ensureSession(c: Context<AppContext>): Promise<void> {
       .bind(expiry(), await hashToken(token))
       .run();
   } else {
+    await limitWork(c);
     token = toHex(crypto.getRandomValues(new Uint8Array(32)));
     const userId = crypto.randomUUID();
     const now = new Date().toISOString();
@@ -65,7 +67,8 @@ export const requireSession = createMiddleware<AppContext>(async (c, next) => {
 export const requireSameOrigin = createMiddleware<AppContext>(async (c, next) => {
   const origin = c.req.header("Origin");
   const isWrite = !["GET", "HEAD", "OPTIONS"].includes(c.req.method);
-  if (isWrite && origin && !c.env.APP_ORIGINS.split(",").includes(origin)) {
+  const ownOrigins = [new URL(c.req.url).origin, ...(c.env.APP_ORIGINS?.split(",") ?? [])];
+  if (isWrite && origin && !ownOrigins.includes(origin)) {
     throw new ApiError("forbidden_origin", "This request came from another site.");
   }
   await next();

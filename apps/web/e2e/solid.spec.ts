@@ -1,5 +1,5 @@
 import { type Page, expect, test } from "@playwright/test";
-import { createProject, planReady } from "./support";
+import { createProject, planReady, projectId } from "./support";
 
 /**
  * The 3D view of the sample apartment: 12 × 9 m, 3 m high. Its lower outer wall has a column at each end and
@@ -165,7 +165,7 @@ test("moves walls and columns by an exact distance", async ({ page }) => {
   await expect(alert).toHaveText("Enter a distance first.");
   const model = async () => {
     await upToDate(page);
-    const id = page.url().split("/").at(-1);
+    const id = projectId(page);
     return (await (await page.request.get(`/api/projects/${id}/model`)).json()).model;
   };
   const before = await model();

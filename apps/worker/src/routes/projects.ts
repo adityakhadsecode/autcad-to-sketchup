@@ -14,6 +14,7 @@ import type { AppContext } from "../env";
 import { ApiError, notFound } from "../errors";
 import { suggestEdits } from "../services/ai-edits";
 import * as jobs from "../services/jobs";
+import { limitWork } from "../services/limits";
 import { readModel, saveModel } from "../services/models";
 import * as projects from "../services/projects";
 import { openSolid } from "../services/solids";
@@ -115,6 +116,7 @@ export const projectRoutes = new Hono<AppContext>()
   .put("/:id/drawing", async (c) => {
     const projectId = c.req.param("id");
     await projects.assertOwned(c.env, c.var.userId, projectId);
+    await limitWork(c);
     const drawingId = crypto.randomUUID();
     const key = `${projects.drawingFolder(projectId, drawingId)}/source.dxf`;
     const upload = await storeUpload(c.env, key, {
@@ -134,6 +136,7 @@ export const projectRoutes = new Hono<AppContext>()
 
   .post("/:id/drawing/parse", async (c) => {
     const id = c.req.param("id");
+    await limitWork(c);
     await jobs.restartParse(c.env, c.var.userId, id);
     return c.json(await projects.getProject(c.env, c.var.userId, id), 202);
   })
@@ -148,6 +151,7 @@ export const projectRoutes = new Hono<AppContext>()
   .post("/:id/detection", async (c) => {
     const { user_roles } = await readJson(c, startDetectionSchema, MAX_ROLES_BYTES);
     const id = c.req.param("id");
+    await limitWork(c);
     await jobs.restartDetection(c.env, c.var.userId, id, user_roles);
     return c.json(await projects.getProject(c.env, c.var.userId, id), 202);
   })
@@ -188,6 +192,7 @@ export const projectRoutes = new Hono<AppContext>()
 
   .post("/:id/solid", async (c) => {
     const id = c.req.param("id");
+    await limitWork(c);
     await jobs.startBuild(c.env, c.var.userId, id);
     return c.json(await projects.getProject(c.env, c.var.userId, id), 202);
   })

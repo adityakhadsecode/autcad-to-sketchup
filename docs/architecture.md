@@ -9,20 +9,24 @@ export must be traceable to a DXF entity or to a value a person typed.
 ## System overview
 
 ```
- Browser ── same origin ──► apps/web (Next.js)  ── /api/* rewrite ──► apps/worker (Cloudflare Worker)
-                                                                        │  D1: users, projects, drawings, jobs
-                                                                        │  R2: source files, IR, plans, 3D models
-                                                                        ▼
-                                                              Cloudflare Queue "cad-jobs"
-                                                                        │  (dead letters → "cad-jobs-dlq")
-                                                                        ▼
-                                                              Worker queue consumer
-                                                                        │  HMAC-signed HTTPS, streamed body
-                                                                        ▼
-                                                     services/cad-processor (Python container)
-                                                       stateless: bytes in → checked JSON or 3D files out
+ Browser ── same origin ──► Cloudflare Worker "planform"
+                              │  static files: apps/web, exported by Next.js
+                              │  /api/*: apps/worker
+                              │     D1: users, projects, drawings, jobs
+                              │     R2: source files, IR, plans, 3D models
+                              ▼
+                    Cloudflare Queue "cad-jobs"
+                              │  (dead letters → "cad-jobs-dlq")
+                              ▼
+                    the same Worker as queue consumer
+                              │  HMAC-signed HTTP, streamed body
+                              ▼
+           services/cad-processor (Python container, no internet access)
+             stateless: bytes in → checked JSON or 3D files out
 
  The queue consumer also asks the AI service about unclear layer and block names, if a key is set.
+ In development, `next dev` serves the web app and passes /api/* on to the Worker, and the processor runs
+ without a container.
 ```
 
 | Component | Responsibility | Must not |
@@ -70,8 +74,7 @@ memory. Each parse runs in its own OS process with a wall-clock timeout, an addr
 entity limit, and with no secrets in its environment. A bad file kills only its own process.
 
 This contains crashes and resource exhaustion. It is not a sandbox against code execution inside the
-parser: the child shares the container's file system and network. In production, also block outbound
-network access for the container.
+parser: the child shares the container's file system. The container has no access to the internet (D28).
 
 ### D5. Parsing never moves a coordinate
 Duplicates, gaps, overlaps and open outlines are *reported*, with entity IDs and locations, and
@@ -93,17 +96,18 @@ baked into coordinates, so changing it never needs a re-parse.
 There is no sign-in yet. The Worker issues each browser a random 256-bit session token (HttpOnly
 cookie, stored only as a hash) that owns its projects, and every read and write is checked against
 that owner. This gives real isolation between users without locking in an identity provider. The
-limits: clearing cookies loses access, and there is no cross-device use. **Accounts and rate limiting
-are required before a public launch.**
+limits: clearing cookies loses access, and there is no cross-device use.
+
+As anyone can be a guest any number of times, limits per user do not protect what is shared. New sessions, uploads
+and jobs are therefore also limited for each network address (60 in a minute; IPv6 addresses count by their /64
+network), and all uploaded drawings together have a limit. Accounts are still needed before many people depend on their projects.
 
 ### D9. The API is same-origin
-The browser only calls `/api/*` on the web origin. Next.js rewrites it to the Worker in development;
-in production, route `/api/*` on the site's domain to the Worker. There is no CORS surface, and the
-session cookie stays `SameSite=Lax`.
+The browser only calls `/api/*` on the web origin. In production, the same Worker serves both (D28). In development,
+Next.js rewrites the address to the Worker. There is no CORS surface, and the session cookie stays `SameSite=Lax`.
 
-Routing directly also keeps uploads out of the web server. Next.js holds the whole body of a rewritten
-request in memory and cuts it off at 10 MB unless `proxyClientMaxBodySize` is raised, which
-`next.config.ts` does.
+In development, Next.js holds the whole body of a rewritten request in memory and cuts it off at 10 MB unless
+`proxyClientMaxBodySize` is raised, which `next.config.ts` does.
 
 ### D10. The 2D preview uses Canvas 2D, not Three.js
 Plans are flat linework with text. Canvas 2D gives exact line widths and text, and double-precision
@@ -265,6 +269,27 @@ processor and `arc.ts` in the shared package, for the browser and the Worker.
 
 Ellipses and free curves are not walls of one arc. They are read as several arcs where that fits.
 
+### D28. One Worker serves everything, and the processor has no internet
+The web app has no code that must run on a server: every page is the same for everybody, and loads its data from the API.
+So it is exported as static files, which the Worker serves without running. That needs one file for all projects, so a
+project has the address `/project?id=…`. The ID comes from a link and is put into addresses of the API, so only a UUID is accepted.
+
+The alternatives were Next.js on Workers through an adapter, or a second host. Both are one more thing to run and to keep up to date,
+without a use for it today. If pages need a server later, only `next.config.ts` and the address change.
+
+The processor runs in a container that belongs to the Worker (`CadProcessor` in `apps/worker/src/container.ts`):
+
+- **No way out.** It reads files from strangers, and everything it needs comes with the request, so its access to the
+  internet is turned off. It has no public address either.
+- **One for everybody**, with two jobs at a time, as many as the queue runs. More of them would cost more, and the queue
+  already lets jobs wait.
+- **Asleep when not used.** It is paid for by time. It starts with the first job and stops after five minutes without one.
+- **Replaced after an update.** Cloudflare lets a container run on with its old image, so the class remembers the
+  image, and starts the container anew when the image has changed.
+
+`wrangler.jsonc` holds the settings for production, and `.dev.vars` what differs in development. This way, a forgotten setting
+is the strict one.
+
 ## Trust boundaries
 
 1. **Browser → Worker.** Session cookie, Origin check on writes, Zod-validated bodies, ownership check
@@ -296,8 +321,5 @@ transition is written to `job_events`.
 
 ## Deployment
 
-| Piece | Target | Status |
-|---|---|---|
-| Worker, D1, R2, Queues | Cloudflare (`apps/worker/wrangler.jsonc`) | Configured, runs locally, not deployed |
-| Processor | Any container host. Cloudflare Containers fits best: same account, scales to zero. Needs `standard-1` (4 GiB) or larger | `Dockerfile` built and run locally, not deployed |
-| Web | Undecided: OpenNext on Workers, or Vercel. Either works with D9 | Not deployed |
+One Worker with its database, storage, queues and container in one Cloudflare account. See [Deployment](deploy.md) for the steps,
+the costs and the limits.

@@ -5,6 +5,7 @@ import { useRouter } from "next/navigation";
 import { useId, useRef, useState } from "react";
 import { Button } from "@/components/button";
 import { api } from "@/lib/api";
+import { projectPath } from "@/lib/paths";
 import { suggestedName } from "./check-file";
 import { FilePicker } from "./file-picker";
 import { UploadStatus } from "./upload-status";
@@ -37,7 +38,7 @@ export function NewProjectForm() {
       }
       return created.current.id;
     });
-    if (projectId) router.push(`/projects/${projectId}`);
+    if (projectId) router.push(projectPath(projectId));
   };
 
   return (

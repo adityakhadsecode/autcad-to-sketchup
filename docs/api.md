@@ -34,7 +34,12 @@ SameSite=Lax). Without it the answer is 401 `unauthenticated`; the client then c
 once and repeats the request. Something that belongs to another user answers 404, exactly like something
 that does not exist.
 
-**Origin.** Write requests with an `Origin` header that is not in `APP_ORIGINS` are refused (403).
+**Origin.** Write requests from another website are refused (403). `APP_ORIGINS` can allow more origins; development
+needs it for the port of the web app.
+
+**Limits.** New sessions, uploads, parsing, detection and building are limited to 60 in a minute for each network address.
+Beyond that, the answer is 429 `too_many_requests`. Uploads answer 409 `limit_reached` when all drawings on the server together
+would exceed `MAX_STORED_BYTES`.
 
 **Upload.** The body is the raw file. `Content-Length` is required. `X-Filename` carries the
 percent-encoded file name. The Worker checks the extension, the declared and the real size, and the
@@ -162,4 +167,4 @@ Sent: the text of the person, names of rooms and materials, the heights and the 
 neighbouring rooms and place on a scale of 0 to 100. In a plan with more than 600
 elements, only those that are selected are described, and the others are counted. Not sent: coordinates, the drawing, its name, names of layers, or anything about the user. The panel says so and names the host.
 
-The Worker waits up to 50 seconds. `proxyTimeout` in `apps/web/next.config.ts` must stay above that.
+The Worker waits up to 50 seconds. `proxyTimeout` in `apps/web/next.config.ts`, for development, must stay above that.

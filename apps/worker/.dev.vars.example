@@ -1,3 +1,8 @@
+# What differs from production (wrangler.jsonc).
+ENVIRONMENT=development
+APP_ORIGINS=http://localhost:3000
+CAD_PROCESSOR_URL=http://localhost:8000
+
 # Shared with the CAD processor. Must match CAD_PROCESSOR_SECRET there.
 CAD_PROCESSOR_SECRET=local-development-secret-not-for-production
 

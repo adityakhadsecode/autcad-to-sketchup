@@ -1,6 +1,6 @@
 import type { BuildingModel } from "@planform/shared";
 import { type Page, expect, test } from "@playwright/test";
-import { createProject, locator, planReady } from "./support";
+import { createProject, locator, planReady, projectId } from "./support";
 
 const properties = (page: Page) => page.getByRole("complementary", { name: "Properties" });
 const check = (page: Page) => page.getByRole("complementary", { name: "Check" });
@@ -16,7 +16,7 @@ async function enter(page: Page, label: string, value: string) {
 
 async function plan(page: Page): Promise<BuildingModel> {
   await expect(page.getByText("Saved", { exact: true })).toBeVisible();
-  const id = page.url().split("/").at(-1);
+  const id = projectId(page);
   return (await (await page.request.get(`/api/projects/${id}/model`)).json()).model;
 }
 
