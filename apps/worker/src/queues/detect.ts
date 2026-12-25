@@ -32,6 +32,7 @@ export async function runDetect(env: Env, job: ClaimedJob): Promise<void> {
     }
     return detectElements(
       env,
+      job.userId,
       { body: object.body, size: object.size, sha256 },
       { unit, user_roles: userRoles, ai_roles: aiRoles },
     );

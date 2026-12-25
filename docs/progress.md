@@ -8,27 +8,49 @@
 | 4 3D viewer | **Done**, 24 December 2026. Materials moved to Phase 6 |
 | 5 Export | **Done except for the test in SketchUp itself**, 24 December 2026 |
 | 6 Advanced features, including DWG | **In progress.** Everything but DWG is done |
-| Launch on Cloudflare | **Prepared**, 25 December 2026. Not deployed yet |
+| Launch on Cloudflare | **Prepared, now also without costs**, 25 December 2026. Not deployed yet |
 
 ## Launch
 
-- **One Worker** serves the web app, the API and the queue, and starts the CAD processor in a container when there is work
-  (D28). The steps for an empty Cloudflare account are in [Deployment](deploy.md).
+- **A setup that costs nothing** (D29). The CAD engine, the same Python code as before, runs in the browser of the user. Files and jobs
+  are in one Durable Object. It needs neither a paid plan nor a way to pay. This is what `pnpm deploy:cloudflare` deploys.
+- **A second setup for many users**, with the engine in a container, R2 and a queue (D28), from $5 a month. The steps for both are in
+  [Deployment](deploy.md).
+- **One Worker** serves the web app and the API in both.
 - **Limits for each network address and for the whole storage**, as there are no accounts yet (D8).
 - **Addresses changed**: a project is now at `/project?id=…`.
 
+What is different for the user of the free setup: the tab has to stay open while a drawing is read or a 3D model is built.
+If it is closed, the work starts again when the project is opened the next time.
+
 | Check | Result |
 |---|---|
-| Browser tests with the processor in its container, started by the Worker as in production | 46 of 46 pass |
-| Same tests with the processor outside of the container | 46 of 46 pass |
-| `wrangler deploy --dry-run` | Accepts the settings and builds the image (91 MB) |
-| One processor core and 6 GB, as planned: a floor of 40 flats | Read in 1.8 s, walls found in 2.7 s |
-| The same: 240,000 objects, 41 MB, close to the limits | Read in 25 s. Two at once: 56 s each. The limit is 120 s |
+| Browser tests of the free setup, with Python in the browser and no other server than the Worker | 47 of 47 pass |
+| Same tests with the container, started by the Worker as in production | 47 of 47 pass |
+| All tests of the CAD engine with the library versions of the browser | 1,631 of 1,631 pass |
+| 3D models of the samples and of a floor of 40 flats, before and after the change of these versions | Identical |
+| `wrangler deploy --dry-run` for both setups | Accepts the settings, and builds the image of the container |
+
+Times in the free setup, with one user and Chromium on a small server (4 cores, no graphics card), from "Create project" to the finished plan:
+
+| Drawing | Time |
+|---|---|
+| `samples/apartment.dxf` as the very first thing, together with loading the engine (17 MB over the network) | 9 s |
+| A floor of 40 flats, the same way | 15 s |
+| 240,000 objects, 41 MB, close to the limits | 65 s |
+
+In the container, one processor core and 6 GB, the floor takes 4.5 s and the large drawing 25 s for reading alone. The engine starts to load
+when the app is opened, and is stored by the browser after the first visit.
+
+The browser tests found one mistake in the first version: jobs of users who had closed the page blocked the queue for everybody else. In the
+free setup there is no queue any more, and each user's jobs only wait for that user.
 
 Not verified:
 
-- **Nothing runs on Cloudflare yet.** The checks above used Wrangler on one machine. How long the container takes to start there,
-  its replacement after an update, and the limits for each address could only be tested with stand-ins.
+- **Nothing runs on Cloudflare yet.** The checks above used Wrangler on one machine. The limits of the free plan, how long the container
+  takes to start there, its replacement after an update, and the limits for each address could only be tested with stand-ins.
+- **Only Chromium was tested.** Pyodide supports Firefox and Safari as well. On phones, only the size of the screen was imitated: whether a real
+  one has enough memory for large drawings is not known.
 - The app is not translated, and has no page about data protection or terms of use.
 
 Open before many people use it: accounts, and deleting projects of guests who do not come back.

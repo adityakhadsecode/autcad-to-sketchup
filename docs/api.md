@@ -10,7 +10,7 @@ Base path `/api`, same origin as the web app. All bodies are JSON except the upl
 | Method and path | Purpose | Success |
 |---|---|---|
 | `GET /health` | Liveness | 200 |
-| `GET /config` | Upload limit, accepted extensions, and the host of the AI service or null | 200 |
+| `GET /config` | Upload limit, accepted extensions, the host of the AI service or null, and whether the CAD engine runs in the `browser` or on the `server` | 200 |
 | `POST /session` | Starts a guest session, or keeps the current one | 204 and cookie |
 | `GET /projects` | The user's projects, last changed first | 200 |
 | `POST /projects` `{name}` | Creates a project (at most 100 per user) | 201 |
@@ -28,8 +28,11 @@ Base path `/api`, same origin as the web app. All bodies are JSON except the upl
 | `POST /projects/:id/suggestions` `{instruction, revision, selection}` | Asks the AI for changes to the plan. Changes nothing | 200 |
 | `POST /projects/:id/solid` | Builds the 3D model from the saved plan | 202 |
 | `GET /projects/:id/solid` | The last 3D model, see [The files](geometry.md#the-files). `?format=` is `glb` (default), `dae` or `obj`; `&download` adds a file name | 200, 304 |
+| `GET /engine` | WebSocket for the page that does the CAD work. Only when `engine` is `browser`, see [below](#cad-engine-in-the-browser) | 101 |
+| `GET /engine/tasks/:id` | What to work on | 200 |
+| `POST /engine/tasks/:id` | The answer | 204 |
 
-**Session.** Every endpoint under `/projects` needs the `planform_session` cookie (HttpOnly,
+**Session.** Every endpoint under `/projects` and `/engine` needs the `planform_session` cookie (HttpOnly,
 SameSite=Lax). Without it the answer is 401 `unauthenticated`; the client then calls `POST /session`
 once and repeats the request. Something that belongs to another user answers 404, exactly like something
 that does not exist.
@@ -39,7 +42,7 @@ needs it for the port of the web app.
 
 **Limits.** New sessions, uploads, parsing, detection and building are limited to 60 in a minute for each network address.
 Beyond that, the answer is 429 `too_many_requests`. Uploads answer 409 `limit_reached` when all drawings on the server together
-would exceed `MAX_STORED_BYTES`.
+would exceed `MAX_STORED_BYTES`. In the free setup, plans and 3D models count as well.
 
 **Upload.** The body is the raw file. `Content-Length` is required. `X-Filename` carries the
 percent-encoded file name. The Worker checks the extension, the declared and the real size, and the
@@ -126,6 +129,21 @@ at once. Otherwise it retries after 5, 20 and 60 seconds.
 
 The upload limit exists in three places: `MAX_UPLOAD_BYTES` (Worker, enforced), the processor's own
 limit, and `proxyClientMaxBodySize` in `apps/web/next.config.ts`, which must stay above the other two.
+
+## CAD engine in the browser
+
+In the free setup ([D29](architecture.md#d29-in-the-free-setup-the-browser-of-the-user-is-the-cad-processor)) the page takes the place of
+the CAD processor. The contract is in [`contracts/engine.ts`](../packages/shared/src/contracts/engine.ts):
+
+1. The page opens the WebSocket `/api/engine`, from the same origin and with its session. A user can have 8 of them.
+2. The server sends `{id, path}` when there is a task. `path` is one of the endpoints of the CAD processor.
+3. The page gets the body with `GET /api/engine/tasks/:id`. Body and headers are those the CAD processor would get, without a signature.
+4. It sends the answer with `POST` to the same address, with the status in `X-Engine-Status`. The status 409 `limit_reached`
+   says that there is no room for it.
+
+The page sends `ping` every 30 seconds and connects again when no `pong` comes. While it works, it also sends `busy`, which
+keeps the task in the memory of the server. A task that does not exist, or belongs to another user, answers 404. The engine
+gives up after 300 seconds for reading, 150 for detecting and building, and 50 for resolving.
 
 ## AI service
 

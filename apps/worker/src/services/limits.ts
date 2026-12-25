@@ -26,9 +26,12 @@ export function network(address = "unknown"): string {
   return groups.slice(0, 4).join(":");
 }
 
-/** Storage costs money, and guests can start as many sessions as they like. */
+/** Storage is limited or costs money, and guests can start as many sessions as they like. */
 export async function assertRoomFor(env: Env, bytes: number): Promise<void> {
-  const stored = await env.DB.prepare("SELECT COALESCE(SUM(size_bytes), 0) AS stored FROM drawings").first<number>("stored");
+  // R2 does not say how much it holds, so there only the uploaded drawings count.
+  const stored =
+    env.FILES.used?.() ??
+    (await env.DB.prepare("SELECT COALESCE(SUM(size_bytes), 0) AS stored FROM drawings").first<number>("stored"));
   if ((stored ?? 0) + bytes > Number(env.MAX_STORED_BYTES)) {
     throw new ApiError("limit_reached", "There is no room for more drawings on this server at the moment.");
   }

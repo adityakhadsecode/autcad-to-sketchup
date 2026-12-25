@@ -13,6 +13,7 @@ import type { z } from "zod";
 import type { AppContext } from "../env";
 import { ApiError, notFound } from "../errors";
 import { suggestEdits } from "../services/ai-edits";
+import type { StoredFile } from "../services/file-store";
 import * as jobs from "../services/jobs";
 import { limitWork } from "../services/limits";
 import { readModel, saveModel } from "../services/models";
@@ -69,7 +70,7 @@ function attachment(filename: string): string {
 /** A generated file, which the browser may keep as long as it asks whether it is still current. */
 function generatedFile(
   c: Context<AppContext>,
-  object: R2Object | R2ObjectBody,
+  object: StoredFile,
   contentType: string,
   filename: string,
   size = object.size,
@@ -79,7 +80,7 @@ function generatedFile(
     "Cache-Control": "private, no-cache",
     ETag: object.httpEtag,
   });
-  if (!("body" in object)) return new Response(null, { status: 304, headers });
+  if (!object.body) return new Response(null, { status: 304, headers });
   headers.set("Content-Length", String(size));
   if (c.req.query("download") !== undefined) headers.set("Content-Disposition", attachment(filename));
   return new Response(object.body, { headers });

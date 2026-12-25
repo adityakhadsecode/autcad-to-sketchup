@@ -9,10 +9,11 @@ import type {
 } from "@planform/shared";
 import { NO_FINISHES, NO_FURNITURE_HEIGHTS } from "@planform/shared";
 import { expect, vi } from "vitest";
-import type { Env } from "../src/env";
-import worker from "../src/index";
+import { app } from "../src/app";
+import type { ContainerBindings, Env } from "../src/env";
+import worker from "../src/container-worker";
 
-interface TestEnv extends Env {
+interface TestEnv extends ContainerBindings {
   TEST_MIGRATIONS: D1Migration[];
 }
 
@@ -53,7 +54,7 @@ export class Client {
       headers.set("Content-Length", String(new TextEncoder().encode(init.body).byteLength));
     }
     const request = new Request(`http://api.test/api${path}`, { method, headers, body: init.body });
-    return worker.fetch(request, init.env ?? env, createExecutionContext());
+    return app.fetch(request, init.env ?? env);
   }
 
   async json<T = Project>(method: string, path: string, body?: unknown): Promise<T> {

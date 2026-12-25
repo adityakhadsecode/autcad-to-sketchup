@@ -6,7 +6,7 @@ import { drawingFolder } from "../services/projects";
 import { storeStream } from "../services/files";
 
 /** Reads the uploaded file. Detection follows as soon as the unit is certain. */
-export async function runParse(env: Env, { id, drawing }: ClaimedJob): Promise<void> {
+export async function runParse(env: Env, { id, userId, drawing }: ClaimedJob): Promise<void> {
   const source = await env.FILES.get(drawing.source_key);
   if (!source) {
     throw new ProcessorFailure(
@@ -15,7 +15,7 @@ export async function runParse(env: Env, { id, drawing }: ClaimedJob): Promise<v
       false,
     );
   }
-  const result = await parseDrawing(env, source.body, drawing.sha256);
+  const result = await parseDrawing(env, userId, source.body, drawing.sha256);
 
   const irKey = `${drawingFolder(drawing.project_id, drawing.id)}/ir-${id}.json`;
   await storeStream(env, irKey, result, "application/json");

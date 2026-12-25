@@ -97,7 +97,7 @@ export async function saveModel(
 
   let resolution: SavedModel["resolution"];
   try {
-    resolution = await resolveModel(env, model);
+    resolution = await resolveModel(env, userId, model);
   } catch (error) {
     if (error instanceof ProcessorFailure) throw new ApiError(error.code, error.message);
     throw error;

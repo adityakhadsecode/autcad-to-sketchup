@@ -32,6 +32,8 @@ test("uploads a plan, shows it and lists the project", async ({ page }) => {
   await page.getByRole("button", { name: "Create project" }).click();
 
   await expect(page.getByRole("heading", { name: "Flat 12, first floor" })).toBeVisible();
+  // The first drawing also waits for the CAD engine.
+  await expect(page.locator("canvas")).toBeVisible({ timeout: 30_000 });
   await page.getByRole("button", { name: "Drawing", exact: true }).click();
   await expect(page.getByText("1 drawing unit is 1 mm. Set in the file.")).toBeVisible();
   await expect.poll(() => inkedPixels(page)).toBeGreaterThan(0.005);
@@ -169,6 +171,20 @@ test("uploads a large drawing completely", async ({ page }) => {
       timeout: 30_000,
     })
     .toBe("succeeded");
+});
+
+test("goes on with a drawing when the page was closed in the meantime", async ({ page, context }) => {
+  await page.goto("/projects/new");
+  await choose(page, sample("apartment"));
+  await page.getByRole("button", { name: "Create project" }).click();
+  await expect(page.getByRole("heading", { name: "Reading your drawing" })).toBeVisible();
+  const address = page.url();
+  await page.close();
+
+  const later = await context.newPage();
+  await later.goto(address);
+  await expect(later.locator("canvas")).toBeVisible({ timeout: 40_000 });
+  await planReady(later);
 });
 
 test("renames and deletes a project", async ({ page }) => {

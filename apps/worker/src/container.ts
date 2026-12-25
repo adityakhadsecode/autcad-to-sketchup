@@ -6,7 +6,7 @@
  * because it is paid for by time. See D28 in docs/architecture.md.
  */
 import { DurableObject } from "cloudflare:workers";
-import type { Env } from "./env";
+import type { ContainerBindings } from "./env";
 import { logError } from "./errors";
 
 const PORT = 8000;
@@ -16,7 +16,7 @@ const IDLE_MS = 5 * 60_000;
 const START_TIMEOUT_MS = 60_000;
 const POLL_MS = 200;
 
-export class CadProcessor extends DurableObject<Env> {
+export class CadProcessor extends DurableObject<ContainerBindings> {
   private ready = false;
   private starting: Promise<void> | undefined;
 
@@ -84,9 +84,3 @@ export class CadProcessor extends DurableObject<Env> {
     }
   }
 }
-
-/** One container for everybody. It has as many slots for jobs as the queue runs at a time. */
-export const callProcessor = (env: Env, path: string, init: RequestInit): Promise<Response> =>
-  env.CAD_PROCESSOR_URL
-    ? fetch(new URL(path, env.CAD_PROCESSOR_URL), init)
-    : env.PROCESSOR.getByName("main").fetch(`http://processor${path}`, init);

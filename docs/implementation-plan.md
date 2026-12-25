@@ -75,8 +75,9 @@ One feature at a time, each finished with tests and documentation before the nex
 
 ## Launch
 
-Everything runs as [one Worker on Cloudflare](deploy.md), with guest sessions and limits for each network address. Before many
-people use it: accounts, deleting abandoned projects, and a page about data protection.
+Everything runs as [one Worker on Cloudflare](deploy.md), with guest sessions and limits for each network address. The free setup, with the CAD
+engine in the browser, is for one person or a few. For many people there is the setup with a container, and before that:
+accounts, deleting abandoned projects, and a page about data protection.
 
 ## Risks
 
@@ -89,4 +90,5 @@ people use it: accounts, deleting abandoned projects, and a page about data prot
 | **SketchUp Free cannot import any of our files.** It only opens SketchUp files and pictures | Blocks students without a licence | The export page says so. SketchUp files (SKP) can only be written on Windows or macOS, so they would need a service of their own. To be decided |
 | Client drawings sent to a third-party AI provider | Confidentiality | Never the drawing: names and counts of layers, and for changes in words a description without coordinates. The pages say so, and the provider can be changed or left out |
 | Worker memory limit (128 MB) | Large files crash the API | Files and IR are streamed, never buffered |
+| Python in the browser needs much memory for very large drawings (1 GB for 240,000 objects) | They fail on phones and old computers in the free setup | The engine is started anew after large tasks, and a failure is explained. The setup with a container does not have this limit |
 | Very large IR in the browser | Slow preview | Entity limit, batched paths, spatial index for picking |

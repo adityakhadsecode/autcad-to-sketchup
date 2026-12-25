@@ -182,5 +182,7 @@ export const configSchema = z.object({
   accepted_extensions: z.array(z.string()),
   /** Host of the AI service, or null when none is set up. What is sent there is in docs/api.md. */
   ai_host: z.string().nullable(),
+  /** Where drawings are read and models are built. The page only loads the CAD engine if it is needed. */
+  engine: z.enum(["browser", "server"]),
 });
 export type Config = z.infer<typeof configSchema>;

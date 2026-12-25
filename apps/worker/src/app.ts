@@ -1,8 +1,10 @@
 import { Hono } from "hono";
 import type { AppContext } from "./env";
 import { ApiError, logError, notFound } from "./errors";
+import { engineRoutes } from "./routes/engine";
 import { projectRoutes } from "./routes/projects";
 import { aiHost } from "./services/ai";
+import { usesBrowser } from "./services/processor";
 import { ensureSession, requireSameOrigin, requireSession } from "./services/sessions";
 import { ACCEPTED_EXTENSIONS, maxUploadBytes } from "./services/uploads";
 
@@ -21,6 +23,7 @@ app.get("/config", (c) =>
     max_upload_bytes: maxUploadBytes(c.env),
     accepted_extensions: ACCEPTED_EXTENSIONS,
     ai_host: aiHost(c.env),
+    engine: usesBrowser(c.env) ? "browser" : "server",
   }),
 );
 app.post("/session", async (c) => {
@@ -31,6 +34,9 @@ app.post("/session", async (c) => {
 app.use("/projects/*", requireSession);
 app.use("/projects", requireSession);
 app.route("/projects", projectRoutes);
+app.use("/engine/*", requireSession);
+app.use("/engine", requireSession);
+app.route("/engine", engineRoutes);
 
 app.notFound(() => notFound("This address").toResponse());
 app.onError((error) => {

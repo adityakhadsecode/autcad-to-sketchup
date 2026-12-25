@@ -3,6 +3,7 @@
 import { Button } from "@/components/button";
 import { Icon, Spinner } from "@/components/icons";
 import { Notice } from "@/components/notice";
+import { WAITING_FOR, useEngineState } from "@/features/engine/engine-provider";
 import type { SolidBuild } from "./build";
 
 interface Props {
@@ -21,6 +22,7 @@ interface Props {
 /** What is going on with the 3D model, over the picture or in place of it. */
 export function SolidMessage({ build, exists, shown, loading, loadError, onReload }: Props) {
   const { failure, outdated, reason, saving, working } = build;
+  const engine = useEngineState();
   const start = (label: string) => (
     <Button variant="primary" disabled={reason !== null || saving} onClick={build.start}>
       {label}
@@ -31,7 +33,7 @@ export function SolidMessage({ build, exists, shown, loading, loadError, onReloa
     return (
       <div className="absolute inset-0 grid place-items-center overflow-y-auto bg-canvas p-4">
         {working ? (
-          <Progress>{working === "waiting" ? "Waiting for a free processor…" : "Building the 3D model…"}</Progress>
+          <Progress>{working === "waiting" ? `${WAITING_FOR[engine]}…` : "Building the 3D model…"}</Progress>
         ) : failure ? (
           <Notice tone="error" title="The 3D model could not be built" actions={start("Try again")}>
             {failure}

@@ -1,0 +1,65 @@
+{
+  "$schema": "node_modules/wrangler/config-schema.json",
+  // The setup for many users: the CAD processor runs in a container and files are in R2. Both need a paid plan.
+  // The free setup is in wrangler.jsonc. They share the code of the API, but no data. See docs/deploy.md.
+  "name": "planform-container",
+  "main": "src/container-worker.ts",
+  "compatibility_date": "2026-12-01",
+  "observability": { "enabled": true },
+  "vars": {
+    // Any service with the chat completions API. Used only when the secret AI_API_KEY is set.
+    "AI_BASE_URL": "https://api.deepseek.com",
+    "AI_MODEL": "deepseek-flash",
+    "MAX_UPLOAD_BYTES": "52428800",
+    // All uploaded drawings together: 10 GB. What is made from them takes several times as much.
+    "MAX_STORED_BYTES": "10737418240",
+    "ENVIRONMENT": "production"
+  },
+  // Secrets (wrangler secret put): CAD_PROCESSOR_SECRET, and optionally AI_API_KEY
+  // The web app, exported by `next build`. The Worker itself only runs for the API.
+  "assets": {
+    "directory": "../web/out",
+    "not_found_handling": "404-page",
+    "run_worker_first": ["/api/*"]
+  },
+  // The CAD processor. src/container.ts starts it, and stops it when it is not used.
+  "containers": [
+    {
+      "class_name": "CadProcessor",
+      "scheduling_policy": "durable_object",
+      "images": { "processor": { "dockerfile": "../../services/cad-processor/Dockerfile" } }
+    }
+  ],
+  "durable_objects": { "bindings": [{ "name": "PROCESSOR", "class_name": "CadProcessor" }] },
+  "exports": { "CadProcessor": { "type": "durable-object", "storage": "sqlite" } },
+  // For each user or address, and each Cloudflare location.
+  "ratelimits": [
+    { "name": "AI_LIMIT", "namespace_id": "1003", "simple": { "limit": 10, "period": 60 } },
+    { "name": "WORK_LIMIT", "namespace_id": "1004", "simple": { "limit": 60, "period": 60 } }
+  ],
+  "d1_databases": [
+    {
+      "binding": "DB",
+      "database_name": "planform-container",
+      "migrations_dir": "migrations"
+    }
+  ],
+  "r2_buckets": [{ "binding": "FILES", "bucket_name": "planform-container-files" }],
+  "queues": {
+    "producers": [{ "binding": "JOBS", "queue": "planform-container-jobs" }],
+    "consumers": [
+      {
+        "queue": "planform-container-jobs",
+        // One drawing per invocation: each parse may take minutes.
+        "max_batch_size": 1,
+        "max_batch_timeout": 0,
+        // Keep in step with max_concurrent_jobs in services/cad-processor/app/config.py.
+        "max_concurrency": 2,
+        // Keep in step with MAX_DELIVERIES in src/queues/jobs.ts.
+        "max_retries": 3,
+        "dead_letter_queue": "planform-container-jobs-dlq"
+      },
+      { "queue": "planform-container-jobs-dlq", "max_batch_size": 10 }
+    ]
+  }
+}

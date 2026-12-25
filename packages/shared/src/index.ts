@@ -4,6 +4,7 @@ export * from "./schemas/edits";
 export * from "./schemas/solid";
 export * from "./schemas/api";
 export * from "./contracts/processor";
+export * from "./contracts/engine";
 export * from "./contracts/queue";
 export * from "./contracts/dxf-signature";
 export * from "./materials";

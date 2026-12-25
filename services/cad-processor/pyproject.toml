@@ -26,6 +26,19 @@ dev = [
 
 [tool.uv]
 package = false
+# The versions that exist for the browser, where the engine runs in the free setup. The build of the web app
+# fails when they differ from the lock file, see apps/web/scripts/build-engine.mts.
+constraint-dependencies = [
+  "annotated-types==0.7.0",
+  "fonttools==4.62.1",
+  "numpy==2.4.6",
+  "pydantic==2.12.5",
+  "pydantic-core==2.41.5",
+  "pyparsing==3.3.2",
+  "shapely==2.1.2",
+  "typing-extensions==4.15.0",
+  "typing-inspection==0.4.2",
+]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

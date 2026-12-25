@@ -1,27 +1,35 @@
 import { runInDurableObject } from "cloudflare:test";
 import { describe, expect, it, vi } from "vitest";
-import { CadProcessor, callProcessor } from "../src/container";
-import type { Env } from "../src/env";
-import { env } from "./helpers";
+import { CadProcessor } from "../src/container";
+import type { ContainerBindings } from "../src/env";
+import { resolveModel } from "../src/services/processor";
+import { Client, RESOLUTION, buildingModel, env } from "./helpers";
 
 describe("the way to the CAD processor", () => {
   it("is the container, unless an address is set", async () => {
-    const inside = vi.fn(async (..._: Parameters<typeof fetch>) => new Response("container"));
+    const answer = async (..._: Parameters<typeof fetch>) => Response.json(RESOLUTION);
+    const inside = vi.fn(answer);
     const getByName = vi.fn(() => ({ fetch: inside }));
-    const PROCESSOR = { getByName } as unknown as Env["PROCESSOR"];
-    const outside = vi.spyOn(globalThis, "fetch").mockResolvedValue(new Response("address"));
+    const PROCESSOR = { getByName } as unknown as ContainerBindings["PROCESSOR"];
+    const outside = vi.spyOn(globalThis, "fetch").mockImplementation(answer);
 
     for (const CAD_PROCESSOR_URL of [undefined, ""]) {
-      const response = await callProcessor({ ...env, PROCESSOR, CAD_PROCESSOR_URL }, "/v1/parse", { method: "POST" });
-      expect(await response.text()).toBe("container");
+      const settings = { ...env, PROCESSOR, CAD_PROCESSOR_URL };
+      expect(await resolveModel(settings, "user", buildingModel())).toEqual(RESOLUTION);
     }
     expect(outside).not.toHaveBeenCalled();
     expect(getByName).toHaveBeenCalledWith("main");
-    expect(inside).toHaveBeenCalledWith("http://processor/v1/parse", { method: "POST" });
+    expect(inside.mock.lastCall?.[0]).toBe("http://processor/v1/resolve");
 
-    const response = await callProcessor({ ...env, PROCESSOR, CAD_PROCESSOR_URL: "http://localhost:8000" }, "/v1/parse", {});
-    expect(await response.text()).toBe("address");
+    await resolveModel({ ...env, PROCESSOR, CAD_PROCESSOR_URL: "http://localhost:8000" }, "user", buildingModel());
+    expect(String(outside.mock.lastCall?.[0])).toBe("http://localhost:8000/v1/resolve");
     outside.mockRestore();
+  });
+
+  it("is told to the page", async () => {
+    const client = await Client.create();
+    expect(await client.json("GET", "/config")).toMatchObject({ engine: "server" });
+    expect((await client.request("GET", "/engine", { headers: { Upgrade: "websocket" } })).status).toBe(404);
   });
 });
 

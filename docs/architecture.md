@@ -8,30 +8,48 @@ export must be traceable to a DXF entity or to a value a person typed.
 
 ## System overview
 
+There are two setups with the same code of the web app, the API and the CAD engine ([Deployment](deploy.md)). The free one needs no
+paid plan, and is what `wrangler.jsonc` describes (D29):
+
 ```
  Browser ── same origin ──► Cloudflare Worker "planform"
-                              │  static files: apps/web, exported by Next.js
+   │                          │  static files: apps/web, exported by Next.js, and the CAD engine
+   │                          ▼  /api/*
+   │                        Durable Object "Backend": apps/worker
+   │                          │  its database: source files, IR, plans, 3D models
+   │                          │  D1: users, projects, drawings, jobs
+   │   WebSocket: "a task"    │  runs the jobs
+   │ ◄────────────────────────┘
+   ▼
+ services/cad-processor/app as WebAssembly in a Web Worker of the page
+   stateless: bytes in → checked JSON or 3D files out
+```
+
+The one with a container is for many users, and is in `wrangler.container.jsonc` (D28):
+
+```
+ Browser ── same origin ──► Cloudflare Worker "planform-container"
+                              │  static files: apps/web
                               │  /api/*: apps/worker
                               │     D1: users, projects, drawings, jobs
                               │     R2: source files, IR, plans, 3D models
                               ▼
-                    Cloudflare Queue "cad-jobs"
-                              │  (dead letters → "cad-jobs-dlq")
+                    Cloudflare Queue (with a second one for dead letters)
                               ▼
                     the same Worker as queue consumer
                               │  HMAC-signed HTTP, streamed body
                               ▼
            services/cad-processor (Python container, no internet access)
              stateless: bytes in → checked JSON or 3D files out
-
- The queue consumer also asks the AI service about unclear layer and block names, if a key is set.
- In development, `next dev` serves the web app and passes /api/* on to the Worker, and the processor runs
- without a container.
 ```
+
+In both, the server also asks the AI service about unclear layer and block names, if a key is set.
+In development, `next dev` serves the web app and passes /api/* on to the Worker of the free setup, and the processor runs
+as a program of its own, so that changes in it take effect at once.
 
 | Component | Responsibility | Must not |
 |---|---|---|
-| `apps/web` | Upload, 2D/3D inspection, correction UI | Hold secrets, parse CAD, compute model geometry |
+| `apps/web` | Upload, 2D/3D inspection, correction UI. In the free setup, it also runs the CAD engine, apart from the page | Hold secrets, have a second version of the CAD code |
 | `apps/worker` | Sessions, ownership checks, storage, job state, retries, AI calls | Do CPU-heavy CAD work |
 | `services/cad-processor` | Parse DXF, diagnose geometry, detect walls and rooms, build 3D models | Know about users, storage keys or AI |
 | `packages/shared` | Zod schemas for the IR and every API payload; request-signing contract | Contain runtime I/O |
@@ -40,13 +58,15 @@ export must be traceable to a DXF entity or to a value a person typed.
 
 | Stage | Runs in | Output | Phase |
 |---|---|---|---|
-| 1 Upload + validation | Worker | R2 object, D1 job | 1 |
+| 1 Upload + validation | Worker | stored file, D1 job | 1 |
 | 2 CAD parsing | Processor | `DrawingIR` JSON | 1 |
 | 3 Interpretation | Processor rules first, then Worker → AI for names that are left | `BuildingModel` JSON | 2 |
 | 4 Human correction | Web, saved through Worker, checked by the processor | edited `BuildingModel` | 2 |
 | 5 Geometry engine | Processor | one closed solid per element | 3 |
 | 6 3D editor | Web | parameter edits → stage 5 again | 4 |
-| 7 Export | Processor | GLB, DAE and OBJ, made together with stage 5 and kept in R2 | 3, 5 |
+| 7 Export | Processor | GLB, DAE and OBJ, made together with stage 5 and stored | 3, 5 |
+
+"Processor" is `services/cad-processor` in both setups, in a container or in the browser.
 
 Each stage reads one document and writes another, so each can be tested on its own with fixture files.
 
@@ -270,6 +290,8 @@ processor and `arc.ts` in the shared package, for the browser and the Worker.
 Ellipses and free curves are not walls of one arc. They are read as several arcs where that fits.
 
 ### D28. One Worker serves everything, and the processor has no internet
+The part about the container is about the setup with one. The free setup is in D29.
+
 The web app has no code that must run on a server: every page is the same for everybody, and loads its data from the API.
 So it is exported as static files, which the Worker serves without running. That needs one file for all projects, so a
 project has the address `/project?id=…`. The ID comes from a link and is put into addresses of the API, so only a UUID is accepted.
@@ -287,8 +309,36 @@ The processor runs in a container that belongs to the Worker (`CadProcessor` in 
 - **Replaced after an update.** Cloudflare lets a container run on with its old image, so the class remembers the
   image, and starts the container anew when the image has changed.
 
-`wrangler.jsonc` holds the settings for production, and `.dev.vars` what differs in development. This way, a forgotten setting
+The Wrangler files hold the settings for production, and `.dev.vars` what differs in development. This way, a forgotten setting
 is the strict one.
+
+### D29. In the free setup, the browser of the user is the CAD processor
+Containers need a paid plan, R2 needs a way to pay, and a Worker on the free plan may compute for 10 milliseconds per request. That is
+too little for CAD in any language. The browser of the user has the time and the memory, and
+[Pyodide](https://pyodide.org) runs Python there, with the same libraries. So the engine is **the same Python code**, not a second one
+in TypeScript that would slowly drift away from the first.
+
+- **Same versions.** `uv.lock` holds the versions of NumPy, Shapely, Pydantic and fontTools that Pyodide has, so the tests of the
+  processor cover what runs in the browser. `apps/web/scripts/build-engine.mts` stops when they differ. It downloads the engine
+  once, checks every file against its hash, and puts all of it (23 MB) next to the web app. Nothing comes from another
+  server while the app is used.
+- **The server stays in charge.** It decides what is done and when, holds the files, and checks each answer against the same schemas and
+  hashes as in the other setup. What a user could change by tampering with the engine is only their own projects, which
+  they can edit anyway.
+- **Isolated from the page.** The engine runs in a Web Worker. If it takes too long or runs out of memory, that is ended, and the next task
+  gets a new one. A drawing is read by its owner's browser only, inside of the sandbox for WebAssembly.
+- **A WebSocket says that there is work**, and ordinary requests carry the data. A task belongs to one user, and nobody else can
+  get or answer it.
+- **Jobs wait for their user.** Without an open page nothing is processed. When the page is closed in the middle, the job starts again as
+  soon as the user is back, at most four times. The interface says that the tab has to stay open.
+
+The API runs in one **Durable Object**. On the free plan it may compute for 30 seconds per request, and its database holds the files,
+in pieces of 1 MB. The free plan allows 1 GB for each object, so uploads end at 800 MB for everybody together. It also runs the jobs. A
+queue was tried first and removed: jobs that waited for browsers that were gone took all of its places, and other users had to wait
+for them.
+
+The price is that large drawings take up to twice as long as in the container, that the first visit loads the engine, and that the tab
+has to stay open. For a few users that is a good exchange. For many it is not: one object answers all requests and holds all files.
 
 ## Trust boundaries
 
@@ -296,8 +346,9 @@ is the strict one.
    in every query. Unowned and missing resources both return 404.
 2. **Upload → storage.** Extension, declared and actual size, and leading bytes are checked before a
    file is kept. The object key is generated; the user's file name is only ever metadata.
-3. **Worker → processor.** Signed (D3). Error bodies are `{code, message}`, never a traceback.
-4. **CAD file → parser.** Isolated (D4).
+3. **Worker → processor.** Signed (D3). Error bodies are `{code, message}`, never a traceback. In the free setup, the way goes through
+   the session of the user, and every answer counts as untrusted input: size, schema and hash are checked before it is stored (D29).
+4. **CAD file → parser.** Isolated, in a process of its own (D4) or in the sandbox of the browser (D29).
 5. **AI → pipeline.** The key is a Worker secret. Names of layers and rooms come from an uploaded file, so they
    could try to instruct the model. In detection, the worst they can achieve is a wrong role for a layer: the answer is
    checked against the schema and the list of names that were asked, and nothing else in it is used (D11). In editing,
@@ -311,15 +362,16 @@ is the strict one.
 ```
 queued ──► processing ──► succeeded
   ▲            │
-  └─ retry ────┤  (transient: processor unreachable, busy, 5xx)
+  └─ retry ────┤  (transient: processor unreachable or closed, busy, 5xx)
                └────────► failed   (permanent: invalid file, too complex, timed out; or retries used up)
 ```
 
-Permanent failures are not retried. Transient ones use the queue's delayed retry. Messages that still
-fail land in the dead-letter queue, whose consumer marks the job failed so no job hangs. Every
+Permanent failures are not retried. Transient ones are, after 5, 20 and 60 seconds. With a container this is done by the queue.
+Messages that still fail land in the dead-letter queue, whose consumer marks the job failed so no job hangs. In the free setup
+the Durable Object does it. If it is restarted, it takes up unfinished jobs when their user connects. Every
 transition is written to `job_events`.
 
 ## Deployment
 
-One Worker with its database, storage, queues and container in one Cloudflare account. See [Deployment](deploy.md) for the steps,
-the costs and the limits.
+One Worker with what belongs to it, in one Cloudflare account. See [Deployment](deploy.md) for the steps, the costs and the
+limits of both setups.

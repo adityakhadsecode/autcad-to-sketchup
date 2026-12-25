@@ -1,4 +1,5 @@
-import { applyD1Migrations } from "cloudflare:test";
-import { env } from "./helpers";
+import { type D1Migration, applyD1Migrations } from "cloudflare:test";
+import { env } from "cloudflare:workers";
 
-await applyD1Migrations(env.DB, env.TEST_MIGRATIONS);
+const { DB, TEST_MIGRATIONS } = env as unknown as { DB: D1Database; TEST_MIGRATIONS: D1Migration[] };
+await applyD1Migrations(DB, TEST_MIGRATIONS);

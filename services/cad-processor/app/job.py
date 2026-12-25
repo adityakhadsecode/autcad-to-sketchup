@@ -1,4 +1,4 @@
-"""Entry point of the disposable child process that does one job.
+"""One job: a document comes in, another one goes out. Entry point of the disposable child process.
 
 Usage: python -m app.job MEMORY_LIMIT_MB parse  SOURCE.dxf OUTPUT.json MAX_ENTITIES
        python -m app.job MEMORY_LIMIT_MB detect IR.json OUTPUT.json OPTIONS.json
@@ -11,7 +11,6 @@ Writes the answer to OUTPUT and one JSON line to stdout: {"ok": true, "summary":
 
 import json
 import logging
-import resource
 import sys
 import time
 from pathlib import Path
@@ -70,22 +69,16 @@ def _build(source: Path, target: Path) -> dict:
 COMMANDS = {"parse": _parse, "detect": _detect, "resolve": _resolve, "build": _build}
 
 
-def main() -> None:
-    memory_limit_mb, command, source, target, *arguments = sys.argv[1:]
-    limit = int(memory_limit_mb) * 1024 * 1024
-    resource.setrlimit(resource.RLIMIT_AS, (limit, limit))
-    resource.setrlimit(resource.RLIMIT_CORE, (0, 0))
-
-    # Imported after the limits are set, so that they cover everything.
+def run(command: str, source: Path, target: Path, *arguments: str) -> dict:
+    """Does the job and describes how it went. Also used by app/browser.py."""
     from pydantic import ValidationError
 
     from app.errors import ProcessingError
 
     try:
-        summary = COMMANDS[command](Path(source), Path(target), *arguments)
-        result = {"ok": True, "summary": summary}
+        return {"ok": True, "summary": COMMANDS[command](source, target, *arguments)}
     except ProcessingError as error:
-        result = {"ok": False, "error": {"code": error.code, "message": error.message}}
+        return _failure(error.code, error.message)
     except ValidationError as error:
         # Without the values: they come from a drawing and may be long or private.
         problems = "; ".join(
@@ -93,12 +86,27 @@ def main() -> None:
             for item in error.errors(include_input=False, include_url=False)[:3]
         )
         message = f"The data does not have the expected form. {problems}"[:500]
-        result = {"ok": False, "error": {"code": "bad_request", "message": message}}
+        return _failure("bad_request", message)
     except MemoryError:
         what = "3D model" if command == "build" else "drawing"
         message = f"The {what} needs more memory than is allowed. Remove unused content and retry."
-        result = {"ok": False, "error": {"code": "resource_exhausted", "message": message}}
-    print(json.dumps(result), flush=True)
+        return _failure("resource_exhausted", message)
+
+
+def _failure(code: str, message: str) -> dict:
+    return {"ok": False, "error": {"code": code, "message": message}}
+
+
+def main() -> None:
+    # Not available in a browser.
+    import resource
+
+    memory_limit_mb, command, source, target, *arguments = sys.argv[1:]
+    limit = int(memory_limit_mb) * 1024 * 1024
+    # Everything else is imported after the limits are set, so that they cover it.
+    resource.setrlimit(resource.RLIMIT_AS, (limit, limit))
+    resource.setrlimit(resource.RLIMIT_CORE, (0, 0))
+    print(json.dumps(run(command, Path(source), Path(target), *arguments)), flush=True)
 
 
 if __name__ == "__main__":

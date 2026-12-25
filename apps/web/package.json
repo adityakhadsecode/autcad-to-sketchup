@@ -5,7 +5,8 @@
   "type": "module",
   "scripts": {
     "dev": "next dev --port 3000",
-    "build": "next build",
+    "build": "pnpm engine && next build",
+    "engine": "node --disable-warning=ExperimentalWarning scripts/build-engine.mts",
     "typecheck": "next typegen && tsc --noEmit",
     "lint": "eslint .",
     "test": "vitest run",
@@ -18,6 +19,7 @@
     "@tanstack/react-query": "^5.108.9",
     "flatbush": "^4.10.0",
     "next": "16.5.3",
+    "pyodide": "314.0.8",
     "react": "19.3.1",
     "react-dom": "19.3.1",
     "three": "0.188.0",

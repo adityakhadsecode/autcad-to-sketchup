@@ -14,7 +14,7 @@ export async function runBuild(env: Env, job: ClaimedJob): Promise<void> {
   if (!source) {
     throw new ProcessorFailure("source_missing", "There is no plan to build from.", false);
   }
-  const file = await buildSolid(env, source.model);
+  const file = await buildSolid(env, job.userId, source.model);
   await storeSolid(env, job, source.revision, file, describe(file.summary));
 }
 

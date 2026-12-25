@@ -2,6 +2,7 @@
 
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { useState } from "react";
+import { EngineProvider } from "@/features/engine/engine-provider";
 import { ApiRequestError } from "@/lib/api";
 
 /** Only failures that may pass by themselves are worth repeating. */
@@ -17,5 +18,9 @@ export function Providers({ children }: { children: React.ReactNode }) {
         },
       }),
   );
-  return <QueryClientProvider client={client}>{children}</QueryClientProvider>;
+  return (
+    <QueryClientProvider client={client}>
+      <EngineProvider>{children}</EngineProvider>
+    </QueryClientProvider>
+  );
 }

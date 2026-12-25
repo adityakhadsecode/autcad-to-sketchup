@@ -1,13 +1,8 @@
-import type { JobMessage } from "@planform/shared";
-import { app } from "./app";
-import type { Env } from "./env";
-import { consumeDeadLetters, consumeJobs } from "./queues/jobs";
+/** The Worker of the free setup, wrangler.jsonc. It passes everything on to the backend. */
+import type { FreeBindings } from "./env";
 
-export { CadProcessor } from "./container";
+export { Backend } from "./backend";
 
 export default {
-  fetch: app.fetch,
-  async queue(batch, env) {
-    await (batch.queue.endsWith("-dlq") ? consumeDeadLetters : consumeJobs)(batch, env);
-  },
-} satisfies ExportedHandler<Env, JobMessage>;
+  fetch: (request, env) => env.BACKEND.getByName("main").fetch(request),
+} satisfies ExportedHandler<FreeBindings>;

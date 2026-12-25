@@ -1,12 +1,16 @@
 import type { Job } from "@planform/shared";
 import { Icon, Spinner } from "@/components/icons";
+import { WAITING_FOR, useEngineState } from "@/features/engine/engine-provider";
 import { JobLog } from "./job-log";
 
 export function JobProgress({ job, filename }: { job: Job; filename: string }) {
+  const engine = useEngineState();
+  // A job that is already running still waits for the engine as long as that is being loaded.
+  const isWaiting = job.status === "queued" || engine === "loading";
   const steps = [
     { label: "File uploaded and checked", state: "done" },
-    { label: "Waiting for a free processor", state: job.status === "queued" ? "active" : "done" },
-    { label: "Reading layers and geometry", state: job.status === "processing" ? "active" : "next" },
+    { label: WAITING_FOR[engine], state: isWaiting ? "active" : "done" },
+    { label: "Reading layers and geometry", state: isWaiting ? "next" : "active" },
   ] as const;
   return (
     <section aria-labelledby="progress-title">
@@ -31,7 +35,10 @@ export function JobProgress({ job, filename }: { job: Job; filename: string }) {
         ))}
       </ol>
       <p className="mb-6 text-sm text-muted">
-        Most drawings take a few seconds. You can leave this page; the work continues.
+        Most drawings take a few seconds.{" "}
+        {engine === "server"
+          ? "You can leave this page; the work continues."
+          : "Your browser does the work, so keep Planform open until it is done."}
       </p>
       <JobLog events={job.events} />
     </section>

@@ -13,28 +13,41 @@ export const MAX_DELIVERIES = 4;
 const RETRY_DELAYS_SECONDS = [5, 20, 60];
 const RUN = { parse: runParse, detect: runDetect, build: runBuild };
 
-export async function consumeJobs(batch: MessageBatch<JobMessage>, env: Env): Promise<void> {
-  for (const message of batch.messages) await consumeJob(message, env);
+interface Consumer {
+  run: (message: unknown, attempts: number) => Promise<number | null>;
+  bury: (message: unknown) => Promise<void>;
 }
 
-async function consumeJob(message: Message<JobMessage>, env: Env): Promise<void> {
-  const parsed = jobMessageSchema.safeParse(message.body);
+export async function handleBatch(batch: MessageBatch<JobMessage>, consumer: Consumer): Promise<void> {
+  // Messages land in the second queue only when a consumer crashed repeatedly.
+  const isDead = batch.queue.endsWith("-dlq");
+  for (const message of batch.messages) {
+    if (isDead) {
+      await consumer.bury(message.body);
+      message.ack();
+      continue;
+    }
+    const delaySeconds = await consumer.run(message.body, message.attempts);
+    if (delaySeconds === null) message.ack();
+    else message.retry({ delaySeconds });
+  }
+}
+
+/** Runs the job of a message. Returns after how many seconds to try it again, or null when it is done. */
+export async function runJob(message: unknown, attempts: number, env: Env): Promise<number | null> {
+  const parsed = jobMessageSchema.safeParse(message);
   if (!parsed.success) {
     logError("dropped a malformed job message", parsed.error);
-    message.ack();
-    return;
+    return null;
   }
   const jobId = parsed.data.job_id;
   const job = await claimJob(env, jobId);
-  if (!job) {
-    // Deleted, or delivered twice. Queues guarantee at least one delivery, not exactly one.
-    message.ack();
-    return;
-  }
+  // Without a job, it was deleted, or delivered twice: queues guarantee at least one delivery, not exactly one.
+  if (!job) return null;
 
   try {
     await RUN[job.type](env, job);
-    message.ack();
+    return null;
   } catch (error) {
     const failure =
       error instanceof ProcessorFailure
@@ -42,30 +55,28 @@ async function consumeJob(message: Message<JobMessage>, env: Env): Promise<void>
         : new ProcessorFailure("internal_error", "Something went wrong on our side.", true);
     if (!(error instanceof ProcessorFailure)) logError("job crashed", error, { jobId, type: job.type });
 
-    if (failure.retryable && message.attempts < MAX_DELIVERIES) {
-      const delaySeconds = RETRY_DELAYS_SECONDS[message.attempts - 1] ?? 60;
-      await requeueJob(env, jobId, `${failure.message} Trying again in ${delaySeconds} seconds.`);
-      message.retry({ delaySeconds });
-    } else {
-      await failJob(env, jobId, failure.code, failure.message);
-      message.ack();
+    // Without a queue, only the database remembers the tries from before a restart.
+    const tries = Math.max(attempts, job.attempts);
+    if (failure.retryable && tries < MAX_DELIVERIES) {
+      const delaySeconds = failure.retryAtOnce ? 0 : (RETRY_DELAYS_SECONDS[tries - 1] ?? 60);
+      const when = delaySeconds ? `in ${delaySeconds} seconds` : "now";
+      await requeueJob(env, jobId, `${failure.message} Trying again ${when}.`);
+      return delaySeconds;
     }
+    await failJob(env, jobId, failure.code, failure.message);
+    return null;
   }
 }
 
-/** Messages land here only when a consumer crashed repeatedly. Without this, their jobs would hang. */
-export async function consumeDeadLetters(batch: MessageBatch<JobMessage>, env: Env): Promise<void> {
-  for (const message of batch.messages) {
-    const parsed = jobMessageSchema.safeParse(message.body);
-    if (parsed.success) {
-      logError("job was dead-lettered", "retries used up", { jobId: parsed.data.job_id });
-      await failJob(
-        env,
-        parsed.data.job_id,
-        "internal_error",
-        "Processing failed repeatedly on our side. Try again later.",
-      );
-    }
-    message.ack();
-  }
+/** Ends the job of a message that could not be handled. Without this, it would hang. */
+export async function buryJob(message: unknown, env: Env): Promise<void> {
+  const parsed = jobMessageSchema.safeParse(message);
+  if (!parsed.success) return;
+  logError("job was dead-lettered", "retries used up", { jobId: parsed.data.job_id });
+  await failJob(
+    env,
+    parsed.data.job_id,
+    "internal_error",
+    "Processing failed repeatedly on our side. Try again later.",
+  );
 }

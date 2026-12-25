@@ -1,7 +1,7 @@
 import type { Env } from "../env";
 import type { ProcessedFile } from "./processor";
 
-/** Refused by R2 when the hash is wrong. It is stored, so the file can be sent back as it is. */
+/** Refused by the store when the hash is wrong. It is stored, so the file can be sent back as it is. */
 export async function storeStream(
   env: Env,
   key: string,

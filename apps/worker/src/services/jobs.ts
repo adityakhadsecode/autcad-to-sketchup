@@ -179,6 +179,9 @@ async function enqueue(env: Env, jobId: string): Promise<void> {
 export interface ClaimedJob {
   id: string;
   type: JobType;
+  /** This one included. */
+  attempts: number;
+  userId: string;
   drawing: DrawingRow;
 }
 
@@ -193,16 +196,29 @@ export async function claimJob(env: Env, jobId: string): Promise<ClaimedJob | nu
   const job = await env.DB.prepare(
     `UPDATE jobs SET status = 'processing', attempts = attempts + 1, started_at = ?,
        error_code = NULL, error_message = NULL
-     WHERE id = ? AND status IN ('queued', 'processing') RETURNING type, drawing_id`,
+     WHERE id = ? AND status IN ('queued', 'processing') RETURNING type, drawing_id, attempts`,
   )
     .bind(now(), jobId)
-    .first<Pick<JobRow, "type" | "drawing_id">>();
+    .first<Pick<JobRow, "type" | "drawing_id" | "attempts">>();
   if (!job) return null;
   await addEvent(env, jobId, "info", STARTED[job.type]);
-  const drawing = await env.DB.prepare("SELECT * FROM drawings WHERE id = ?")
+  const drawing = await env.DB.prepare(
+    "SELECT d.*, p.user_id FROM drawings d JOIN projects p ON p.id = d.project_id WHERE d.id = ?",
+  )
     .bind(job.drawing_id)
-    .first<DrawingRow>();
-  return drawing && { id: jobId, type: job.type, drawing };
+    .first<DrawingRow & { user_id: string }>();
+  return drawing && { id: jobId, type: job.type, attempts: job.attempts, userId: drawing.user_id, drawing };
+}
+
+/** Jobs of a user that were started and have not ended, oldest first. */
+export async function unfinishedJobs(env: Env, userId: string): Promise<string[]> {
+  const { results } = await env.DB.prepare(
+    `SELECT j.id FROM jobs j JOIN drawings d ON d.id = j.drawing_id JOIN projects p ON p.id = d.project_id
+     WHERE p.user_id = ? AND j.status IN ('queued', 'processing') ORDER BY j.created_at`,
+  )
+    .bind(userId)
+    .all<{ id: string }>();
+  return results.map(({ id }) => id);
 }
 
 /** The statements that end a job well, to be run together with those that store its result. */

@@ -4,6 +4,7 @@ import type { Project, SolidInfo } from "@planform/shared";
 import { Button } from "@/components/button";
 import { Icon, Spinner } from "@/components/icons";
 import { Properties, Section } from "@/features/drawing/section";
+import { WAITING_FOR, useEngineState } from "@/features/engine/engine-provider";
 import { formatDate, formatNumber } from "@/lib/format";
 import type { SolidBuild } from "./build";
 import { KIND_NAMES } from "./names";
@@ -18,6 +19,7 @@ interface Props {
 /** Makes the 3D model from the saved plan, and shows what the last one contains. */
 export function SolidPanel({ project: { solid }, build, others }: Props) {
   const { reason, saving, working, outdated, failure } = build;
+  const engine = useEngineState();
   const follows = !others && solid && !failure && !reason;
   return (
     <Section title="3D model">
@@ -42,7 +44,7 @@ export function SolidPanel({ project: { solid }, build, others }: Props) {
       {follows ? null : working ? (
         <p role="status" className="mt-2.5 flex min-h-9 items-center gap-2 text-sm">
           <Spinner className="size-3.5" />
-          {working === "waiting" ? "Waiting for a free processor…" : "Building the 3D model…"}
+          {working === "waiting" ? `${WAITING_FOR[engine]}…` : "Building the 3D model…"}
         </p>
       ) : (
         <>

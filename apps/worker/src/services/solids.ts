@@ -2,6 +2,7 @@
 import { type ExportFormat, type SolidSummary, solidSummarySchema } from "@planform/shared";
 import type { Env } from "../env";
 import { ApiError, notFound } from "../errors";
+import type { StoredFile } from "./file-store";
 import { storeStream } from "./files";
 import { type ClaimedJob, finishJob } from "./jobs";
 import type { ProcessedFile } from "./processor";
@@ -61,7 +62,7 @@ export async function openSolid(
   projectId: string,
   format: ExportFormat,
   onlyIf: Headers,
-): Promise<{ object: R2Object | R2ObjectBody; size: number; filename: string }> {
+): Promise<{ object: StoredFile; size: number; filename: string }> {
   const drawing = await currentDrawing(env, userId, projectId);
   // Building again removes the file, which can happen just after reading the row. So look twice.
   for (let attempt = 0; attempt < 2; attempt++) {

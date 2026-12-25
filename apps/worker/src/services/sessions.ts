@@ -63,12 +63,14 @@ export const requireSession = createMiddleware<AppContext>(async (c, next) => {
   await next();
 });
 
+export const isOwnOrigin = (c: Context<AppContext>, origin: string) =>
+  [new URL(c.req.url).origin, ...(c.env.APP_ORIGINS?.split(",") ?? [])].includes(origin);
+
 /** Refuses writes sent by other sites. Requests without an Origin header do not come from a page. */
 export const requireSameOrigin = createMiddleware<AppContext>(async (c, next) => {
   const origin = c.req.header("Origin");
   const isWrite = !["GET", "HEAD", "OPTIONS"].includes(c.req.method);
-  const ownOrigins = [new URL(c.req.url).origin, ...(c.env.APP_ORIGINS?.split(",") ?? [])];
-  if (isWrite && origin && !ownOrigins.includes(origin)) {
+  if (isWrite && origin && !isOwnOrigin(c, origin)) {
     throw new ApiError("forbidden_origin", "This request came from another site.");
   }
   await next();
